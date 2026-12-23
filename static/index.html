@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Voice agent - Stage 1</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 640px; margin: 40px auto; padding: 0 16px; color: #1c2430; }
+  h1 { font-size: 1.3rem; }
+  button { font: inherit; padding: 14px 24px; border: 0; border-radius: 8px; background: #1f5eff; color: #fff; cursor: pointer; touch-action: none; user-select: none; }
+  button:disabled { background: #9aa5b8; cursor: default; }
+  button.recording { background: #c62828; }
+  #log { margin: 24px 0; padding: 0; list-style: none; }
+  #log li { padding: 8px 0; border-bottom: 1px solid #e3e7ee; }
+  .error { color: #b00020; }
+  .numbers { font-family: ui-monospace, Consolas, monospace; font-size: 14px; color: #4a5568; white-space: pre-line; }
+</style>
+</head>
+<body>
+<h1>Voice agent: Stage 1</h1>
+<button id="connect">Connect microphone</button>
+<button id="talk" hidden disabled>Hold to talk</button>
+<p id="status">Not connected</p>
+<ul id="log"></ul>
+<p class="numbers" id="timings"></p>
+<p class="numbers" id="ping"></p>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let ws, recorder, chunks = [], releasedAt = 0, busy = false, worstPing = 0;
+
+function setStatus(text) { $("status").textContent = text; }
+
+function addLine(text, className = "") {
+  const li = document.createElement("li");
+  li.textContent = text;
+  li.className = className;
+  $("log").append(li);
+}
+
+function ready(text = "Ready. Hold the button and speak.") {
+  busy = false;
+  $("talk").disabled = false;
+  setStatus(text);
+}
+
+$("connect").addEventListener("click", async () => {
+  $("connect").disabled = true;
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    recorder = new MediaRecorder(stream);
+    recorder.ondataavailable = (e) => chunks.push(e.data);
+    recorder.onstop = sendRecording;
+    openSocket();
+  } catch (err) {
+    $("connect").disabled = false;
+    setStatus("Microphone error: " + err.message);
+  }
+});
+
+function openSocket() {
+  ws = new WebSocket(`ws://${location.host}/ws`);
+  ws.binaryType = "arraybuffer";
+  ws.onopen = () => {
+    $("connect").hidden = true;
+    $("talk").hidden = false;
+    ready();
+  };
+  ws.onclose = () => {
+    $("talk").disabled = true;
+    setStatus("Disconnected. Reload the page to reconnect.");
+  };
+  ws.onmessage = (event) => {
+    if (event.data instanceof ArrayBuffer) return play(event.data);
+    const msg = JSON.parse(event.data);
+    if (msg.type === "transcript") addLine("You: " + msg.text);
+    if (msg.type === "reply") addLine("Agent: " + msg.text);
+    if (msg.type === "empty") ready("I heard no speech. Try again.");
+    if (msg.type === "error") { addLine(msg.message, "error"); ready("That turn failed. Check the server log."); }
+    if (msg.type === "timings") {
+      $("timings").textContent = `Server: stt ${msg.stt}s | llm ${msg.llm}s | tts ${msg.tts}s | total ${msg.total}s\n` + $("timings").textContent;
+    }
+  };
+}
+
+function startTalking() {
+  if (busy || $("talk").disabled || recorder.state !== "inactive") return;
+  chunks = [];
+  worstPing = 0;
+  recorder.start();
+  $("talk").classList.add("recording");
+  setStatus("Listening...");
+}
+
+function stopTalking() {
+  if (!recorder || recorder.state !== "recording") return;
+  busy = true;
+  releasedAt = performance.now();
+  recorder.stop();
+  $("talk").classList.remove("recording");
+  $("talk").disabled = true;
+  setStatus("Thinking...");
+}
+
+$("talk").addEventListener("pointerdown", (e) => {
+  $("talk").setPointerCapture(e.pointerId);
+  startTalking();
+});
+$("talk").addEventListener("pointerup", stopTalking);
+$("talk").addEventListener("pointercancel", stopTalking);
+
+function sendRecording() {
+  ws.send(new Blob(chunks, { type: recorder.mimeType }));
+}
+
+async function play(buffer) {
+  const url = URL.createObjectURL(new Blob([buffer], { type: "audio/mpeg" }));
+  const audio = new Audio(url);
+  audio.onplaying = () => {
+    const seconds = ((performance.now() - releasedAt) / 1000).toFixed(2);
+    addLine(`Release to first sound: ${seconds}s`, "numbers");
+    setStatus("Speaking...");
+  };
+  audio.onended = () => { URL.revokeObjectURL(url); ready(); };
+  try {
+    await audio.play();
+  } catch (err) {
+    addLine("Playback error: " + err.message, "error");
+    ready();
+  }
+}
+
+async function pingLoop() {
+  const start = performance.now();
+  try {
+    await fetch("/ping", { cache: "no-store" });
+    const ms = Math.round(performance.now() - start);
+    worstPing = Math.max(worstPing, ms);
+    $("ping").textContent = `Server ping: ${ms} ms | worst since you last pressed talk: ${worstPing} ms`;
+  } catch {
+    $("ping").textContent = "Server ping: no answer";
+  }
+  setTimeout(pingLoop, 200);
+}
+pingLoop();
+</script>
+</body>
+</html>
