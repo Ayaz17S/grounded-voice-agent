@@ -56,6 +56,7 @@ def cancel_booking(booking_id: int) -> dict:
         )
         if cursor.rowcount == 0:
             return {"ok": False, "error": "There is no active booking with that number."}
+        conn.commit()
         return {"ok": True, "booking_id": booking_id, "status": "cancelled"}
 
 
