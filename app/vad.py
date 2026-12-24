@@ -58,6 +58,7 @@ class TurnDetector:
                 return None
             self._in_turn = True
             self._silence_run = 0
+            self._frames.clear()
             self._frames.extend(self._preroll)
             return "start"
 
