@@ -14,9 +14,9 @@ def load_model() -> None:
     name = os.getenv("WHISPER_MODEL", "base.en")
     _model = WhisperModel(name, device="cpu", compute_type="int8")
 
+def _transcribe_sync(audio:bytes) -> str:
+    segments,_info = _model.transcribe(io.BytesIO(audio),beam_size=1)
+    return " ".join(segment.text.strip() for segment in segments).strip()
 
 async def transcribe(audio: bytes) -> str:
-    segments, _info = await asyncio.to_thread(
-        _model.transcribe, io.BytesIO(audio), beam_size=1
-    )
-    return " ".join(segment.text.strip() for segment in segments).strip()
+    return await asyncio.to_thread(_transcribe_sync,audio)
