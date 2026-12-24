@@ -9,3 +9,10 @@
 - **Metric:** average time from when I stopped speaking to first sound was 4.58s over 4 turns, including a 0.6s quiet wait. Without that wait it was about 3.98s, against 4.33s in Stage 1.
 - **Bugs:** old audio was never cleared, so every turn repeated earlier ones. The last phrase of each reply was never sent to the voice. Neither showed an error.
 - **Takeaway:** reset what belongs to one turn, and flush your buffers at the end. Streaming helps little when replies are short.
+
+## Stage 3: Interrupting the agent
+
+- **Metric:** it stopped about 162 ms after I started talking, over 4 interruptions. Average time to first sound was 4.36s over 5 turns, including the 0.6s quiet wait.
+- **Bugs:** after an interruption, the page still thought a sound was playing, so later replies were silent. The server also saved the full reply to memory before I had heard it.
+- **Takeaway:** something that can end in two ways needs the right clean-up for both. "Sent" doesn't mean "heard".
+- **Still open:** background noise can interrupt the agent.
