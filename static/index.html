@@ -4,24 +4,33 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="data:,">
-<title>Voice agent - Stage 3</title>
+<title>Voice agent - Stage 4</title>
 <style>
   body { font: 16px/1.5 system-ui, sans-serif; max-width: 640px; margin: 40px auto; padding: 0 16px; color: #1c2430; }
   h1 { font-size: 1.3rem; }
+  h2 { font-size: 1rem; }
   button { font: inherit; padding: 14px 24px; border: 0; border-radius: 8px; background: #1f5eff; color: #fff; cursor: pointer; }
   button:disabled { background: #9aa5b8; cursor: default; }
   #status { font-weight: 600; }
   #log { margin: 24px 0; padding: 0; list-style: none; }
   #log li { padding: 8px 0; border-bottom: 1px solid #e3e7ee; }
   .error { color: #b00020; }
+  table { width: 100%; border-collapse: collapse; margin: 8px 0 24px; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #e3e7ee; }
+  tr.cancelled { color: #8a94a6; text-decoration: line-through; }
   .numbers { font-family: ui-monospace, Consolas, monospace; font-size: 14px; color: #4a5568; white-space: pre-line; }
 </style>
 </head>
 <body>
-<h1>Voice agent: Stage 3</h1>
+<h1>Voice agent: Stage 4</h1>
 <button id="connect">Start talking</button>
 <p id="status">Not connected</p>
 <ul id="log"></ul>
+<h2>Bookings in the database</h2>
+<table>
+  <thead><tr><th>No.</th><th>Name</th><th>Day</th><th>Time</th><th>Status</th></tr></thead>
+  <tbody id="bookings"></tbody>
+</table>
 <p class="numbers" id="timings"></p>
 <p class="numbers" id="ping"></p>
 
@@ -120,6 +129,7 @@ const handlers = {
     replyLine ??= addLine("Agent: ");
     replyLine.textContent += msg.text;
   },
+  tool(msg) { addLine("Tool: " + msg.text, "numbers"); },
   empty() {
     addLine("I heard no words.", "numbers");
     turnDone = true;
@@ -191,6 +201,23 @@ async function pingLoop() {
   setTimeout(pingLoop, 200);
 }
 pingLoop();
+
+// Shows what is really in the database, not what the agent claims.
+async function bookingsLoop() {
+  try {
+    const rows = await (await fetch("/bookings", { cache: "no-store" })).json();
+    $("bookings").replaceChildren(...rows.map((row) => {
+      const tr = document.createElement("tr");
+      tr.className = row.status;
+      for (const key of ["id", "name", "day", "time", "status"]) {
+        tr.insertCell().textContent = row[key];
+      }
+      return tr;
+    }));
+  } catch { /* the server is restarting, so try again */ }
+  setTimeout(bookingsLoop, 1000);
+}
+bookingsLoop();
 </script>
 </body>
 </html>

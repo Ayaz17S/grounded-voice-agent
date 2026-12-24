@@ -3,6 +3,9 @@ import os
 
 import edge_tts
 
+FILLER = "One moment, let me check that."
+_filler_audio = b""
+
 
 async def synthesize(text: str) -> bytes:
     if not any(char.isalnum() for char in text):
@@ -13,3 +16,13 @@ async def synthesize(text: str) -> bytes:
         if chunk["type"] == "audio":
             audio.extend(chunk["data"])
     return bytes(audio)
+
+
+async def prepare_filler() -> None:
+    """Make the filler once, at startup, so it can play without a delay."""
+    global _filler_audio
+    _filler_audio = await synthesize(FILLER)
+
+
+async def filler() -> bytes:
+    return _filler_audio

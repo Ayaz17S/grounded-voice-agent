@@ -22,6 +22,7 @@ class Session:
     pending: list[np.ndarray] = field(default_factory=list)  # audio not yet turned into text
     sent: list[str] = field(default_factory=list)  # phrases sent to the browser this turn
     turn: asyncio.Task | None = None
+    tool: asyncio.Task | None = None  # the booking job in progress, if any
     interrupted_at: float = 0.0
 
     async def set_state(self, state: State) -> None:

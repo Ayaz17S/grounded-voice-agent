@@ -1,9 +1,9 @@
-"""Stage 3: full-duplex loop. The server keeps listening while it speaks."""
+"""Stage 4: the agent can make and cancel real bookings while it talks."""
 import asyncio
 import json
 import logging
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -13,7 +13,7 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from app import llm, stt, tts
+from app import db, llm, stt, tools, tts
 from app.clauses import split_clauses
 from app.session import Session, State, heard_text
 from app.vad import FRAME_BYTES, PAUSE_MS, START_MS, TurnDetector
@@ -24,6 +24,8 @@ logging.getLogger("httpx").setLevel(logging.WARNING)
 log = logging.getLogger("voice")
 
 STATIC = Path(__file__).parent.parent / "static"
+FILLER_AFTER_S = 0.5  # if a booking takes longer than this, say something
+MAX_TOOL_ROUNDS = 4  # stops the LLM from calling tools forever
 
 
 @asynccontextmanager
@@ -31,6 +33,11 @@ async def lifespan(_app: FastAPI):
     log.info("Loading Whisper (the first run downloads the model)...")
     stt.load_model()
     llm.create_client()
+    db.create_tables()
+    try:
+        await tts.prepare_filler()
+    except Exception as exc:
+        log.warning("No filler phrase, the voice service failed: %s", exc)
     log.info("Ready: http://localhost:8000")
     yield
 
@@ -47,6 +54,11 @@ async def index() -> FileResponse:
 @app.get("/ping")
 async def ping() -> dict:
     return {"ok": True}
+
+
+@app.get("/bookings")
+async def bookings() -> list[dict]:
+    return await asyncio.to_thread(db.list_bookings)
 
 
 @app.websocket("/ws")
@@ -98,9 +110,7 @@ async def handle_browser_event(session: Session, event: dict) -> None:
         if session.state in (State.THINKING, State.SPEAKING):
             if session.sent:
                 session.history.append({"role": "assistant", "content": " ".join(session.sent)})
-            await session.set_state(State.LISTENING)    
-
-            
+            await session.set_state(State.LISTENING)
 
     elif event["type"] == "flushed":
         stop_ms = START_MS + round((time.perf_counter() - session.interrupted_at) * 1000)
@@ -139,19 +149,35 @@ async def run_turn(session: Session) -> None:
         return
     await ws.send_json({"type": "transcript", "text": text})
 
+    if session.tool:
+        await asyncio.wait([session.tool])  # a booking may still be finishing
     session.history.append({"role": "user", "content": text})
     log.info("MEMORY SENT TO LLM %s", session.history)
     reply_parts: list[str] = []
     marks: dict[str, float] = {}
+    jobs: asyncio.Queue[tuple[str, asyncio.Task[bytes]] | None] = asyncio.Queue()
+
+    def say_filler() -> None:
+        marks.setdefault("first_clause", time.perf_counter())
+        jobs.put_nowait((tts.FILLER, asyncio.create_task(tts.filler())))
 
     async def tokens() -> AsyncIterator[str]:
-        async for token in llm.stream_reply(session.history):
-            reply_parts.append(token)
-            await ws.send_json({"type": "reply_delta", "text": token})
-            yield token
+        for _ in range(MAX_TOOL_ROUNDS):
+            calls: list[llm.ToolCall] = []
+            async for item in llm.stream_reply(session.history):
+                if isinstance(item, llm.ToolCall):
+                    calls.append(item)
+                    continue
+                reply_parts.append(item)
+                await ws.send_json({"type": "reply_delta", "text": item})
+                yield item
+            if not calls:
+                return
+            for call in calls:
+                await use_tool(session, call, say_filler)
+            yield " "
 
     async with asyncio.TaskGroup() as group:
-        jobs: asyncio.Queue[tuple[str, asyncio.Task[bytes]] | None] = asyncio.Queue()
         group.create_task(send_in_order(session, jobs, marks))
         async for clause in split_clauses(tokens()):
             marks.setdefault("first_clause", time.perf_counter())
@@ -161,7 +187,6 @@ async def run_turn(session: Session) -> None:
     reply = "".join(reply_parts).strip()
     if not reply:
         raise RuntimeError("The LLM returned an empty reply")
-    
 
     timings = {"audio_in": round(len(audio) / 16_000, 2), "stt": round(t1 - t0, 3)}
     if "first_audio" in marks:
@@ -170,6 +195,30 @@ async def run_turn(session: Session) -> None:
         timings["ttfa"] = round(PAUSE_MS / 1000 + marks["first_audio"] - t0, 3)
     log.info("LATENCY %s", timings)
     await ws.send_json({"type": "done", "timings": timings})
+
+
+async def use_tool(session: Session, call: llm.ToolCall, say_filler: Callable[[], None]) -> None:
+    """Run one tool. If it is slow, say something so the user isn't left waiting."""
+    log.info("TOOL START %s %s", call.name, call.arguments)
+    await session.ws.send_json({"type": "tool", "text": f"{call.name} {call.arguments}"})
+    session.tool = asyncio.create_task(run_and_remember(session, call))
+    try:
+        await asyncio.wait_for(session.tool, timeout=FILLER_AFTER_S)
+    except TimeoutError:
+        say_filler()
+        await asyncio.shield(session.tool)
+    await session.ws.send_json({"type": "tool", "text": f"result {session.history[-1]['content']}"})
+
+
+async def run_and_remember(session: Session, call: llm.ToolCall) -> None:
+    """Do the work, then write the request and its result into the history together."""
+    result = await tools.run(call.name, call.arguments)
+    log.info("TOOL RESULT %s", result)
+    function = {"name": call.name, "arguments": call.arguments}
+    session.history += [
+        {"role": "assistant", "tool_calls": [{"id": call.id, "type": "function", "function": function}]},
+        {"role": "tool", "tool_call_id": call.id, "content": json.dumps(result)},
+    ]
 
 
 async def send_in_order(session: Session, jobs: asyncio.Queue, marks: dict[str, float]) -> None:
