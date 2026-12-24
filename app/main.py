@@ -79,7 +79,7 @@ async def run_turn(ws: WebSocket, recording: bytes, history: list[dict]) -> None
     history.append({"role": "assistant", "content": reply})
     await ws.send_json({"type": "reply", "text": reply})
 
-    audio = tts.synthesize(reply)
+    audio = await tts.synthesize(reply)
     t3 = time.perf_counter()
     await ws.send_bytes(audio)
 
