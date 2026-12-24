@@ -6,8 +6,8 @@ from openai import AsyncOpenAI
 
 SYSTEM_PROMPT = (
     "You are a friendly voice assistant. Your reply will be read aloud, so "
-    "answer in one or two short sentences of plain text. Do not use markdown, "
-    "lists or emojis."
+    "answer in one or two short sentences of plain text, unless the user asks "
+    "for something longer. Do not use markdown, lists or emojis."
 )
 
 _client: AsyncOpenAI | None = None

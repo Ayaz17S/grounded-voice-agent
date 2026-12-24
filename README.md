@@ -3,7 +3,7 @@
 A real-time voice agent built in stages, from a simple talking loop to a
 measured, interruptible agent that completes real tasks.
 
-**Current stage: 2 - streaming and voice detection (hands-free)**
+**Current stage: 3 - interrupting the agent while it speaks**
 
 ## Run (Windows PowerShell, 64-bit Python 3.12 or 3.13)
 

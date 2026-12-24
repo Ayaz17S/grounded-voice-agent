@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="data:,">
-<title>Voice agent - Stage 2</title>
+<title>Voice agent - Stage 3</title>
 <style>
   body { font: 16px/1.5 system-ui, sans-serif; max-width: 640px; margin: 40px auto; padding: 0 16px; color: #1c2430; }
   h1 { font-size: 1.3rem; }
@@ -18,7 +18,7 @@
 </style>
 </head>
 <body>
-<h1>Voice agent: Stage 2</h1>
+<h1>Voice agent: Stage 3</h1>
 <button id="connect">Start talking</button>
 <p id="status">Not connected</p>
 <ul id="log"></ul>
@@ -28,8 +28,8 @@
 <script>
 const $ = (id) => document.getElementById(id);
 let ws, replyLine = null;
-let micOpen = false;        // are we sending audio to the server?
 let playQueue = [], playing = false, turnDone = false;
+let current = null, clipsPlayed = 0;   // what is playing now, and how many finished
 let stoppedAt = 0, heardFirstSound = false, worstPing = 0;
 
 function setStatus(text) { $("status").textContent = text; }
@@ -42,10 +42,14 @@ function addLine(text, className = "") {
   return li;
 }
 
-function listen(text = "Listening. Just speak.") {
-  micOpen = true;
-  setStatus(text);
-}
+const STATE_TEXT = {
+  LISTENING: "Listening. Just speak.",
+  THINKING: "Thinking...",
+  SPEAKING: "Speaking. Talk over me to interrupt.",
+  INTERRUPTED: "Interrupted.",
+};
+
+function tellServer(event) { ws.send(JSON.stringify(event)); }
 
 $("connect").addEventListener("click", async () => {
   $("connect").disabled = true;
@@ -57,7 +61,7 @@ $("connect").addEventListener("click", async () => {
     await context.audioWorklet.addModule("/static/mic-worklet.js");
     const mic = new AudioWorkletNode(context, "mic-processor");
     mic.port.onmessage = (event) => {
-      if (micOpen && ws?.readyState === WebSocket.OPEN) ws.send(event.data);
+      if (ws?.readyState === WebSocket.OPEN) ws.send(event.data);
     };
     context.createMediaStreamSource(stream).connect(mic);
     openSocket();
@@ -70,8 +74,8 @@ $("connect").addEventListener("click", async () => {
 function openSocket() {
   ws = new WebSocket(`ws://${location.host}/ws`);
   ws.binaryType = "arraybuffer";
-  ws.onopen = () => { $("connect").hidden = true; listen(); };
-  ws.onclose = () => { micOpen = false; setStatus("Disconnected. Reload the page to reconnect."); };
+  ws.onopen = () => { $("connect").hidden = true; };
+  ws.onclose = () => { setStatus("Disconnected. Reload the page to reconnect."); };
   ws.onmessage = (event) => {
     if (event.data instanceof ArrayBuffer) {
       playQueue.push(event.data);
@@ -84,24 +88,42 @@ function openSocket() {
 }
 
 const handlers = {
+  state(msg) { setStatus(STATE_TEXT[msg.state]); },
   speech_start() {
     worstPing = 0;
     setStatus("Hearing you...");
   },
   speech_end(msg) {
-    micOpen = false;
     stoppedAt = performance.now() - msg.pause_ms;
     heardFirstSound = false;
     turnDone = false;
     replyLine = null;
-    setStatus("Thinking...");
+    clipsPlayed = 0;
+  },
+  flush() {
+    let fraction = 0;
+    if (current) {
+      current.pause();
+      fraction = current.currentTime / current.duration || 0;
+      current = null;
+    }
+    playQueue = [];
+    tellServer({ type: "flushed", clips: clipsPlayed, fraction });
+  },
+  interrupted(msg) {
+    const heard = msg.heard ? `You heard: "${msg.heard}"` : "It hadn't started speaking.";
+    addLine(`Interrupted. Stopped in ${msg.stop_ms} ms. ${heard}`, "numbers");
   },
   transcript(msg) { addLine("You: " + msg.text); },
   reply_delta(msg) {
     replyLine ??= addLine("Agent: ");
     replyLine.textContent += msg.text;
   },
-  empty() { listen("I heard no words. Try again."); },
+  empty() {
+    addLine("I heard no words.", "numbers");
+    turnDone = true;
+    finishTurnIfQuiet();
+  },
   error(msg) {
     addLine(msg.message, "error");
     turnDone = true;
@@ -123,9 +145,12 @@ async function playNext() {
   playing = true;
   const url = URL.createObjectURL(new Blob([playQueue.shift()], { type: "audio/mpeg" }));
   const audio = new Audio(url);
+  current = audio;
   const finished = () => {
     URL.revokeObjectURL(url);
     playing = false;
+    current = null;
+    clipsPlayed += 1;
     playNext();
     finishTurnIfQuiet();
   };
@@ -134,19 +159,22 @@ async function playNext() {
     heardFirstSound = true;
     const seconds = ((performance.now() - stoppedAt) / 1000).toFixed(2);
     addLine(`You stopped to first sound: ${seconds}s`, "numbers");
-    setStatus("Speaking...");
   };
   audio.onended = finished;
   try {
     await audio.play();
   } catch (err) {
+    if (err.name === "AbortError") return;   // we paused it on purpose
     addLine("Playback error: " + err.message, "error");
     finished();
   }
 }
 
 function finishTurnIfQuiet() {
-  if (turnDone && !playing && playQueue.length === 0) listen();
+  if (turnDone && !playing && playQueue.length === 0) {
+    turnDone = false;
+    tellServer({ type: "playback_done" });
+  }
 }
 
 async function pingLoop() {

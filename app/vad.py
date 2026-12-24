@@ -11,8 +11,9 @@ FRAME_MS = FRAME_SAMPLES * 1000 // SAMPLE_RATE  # 32 ms
 
 START_THRESHOLD = 0.5
 STOP_THRESHOLD = 0.35
-START_FRAMES = 4  # about 130 ms of speech opens a turn
+START_FRAMES = 5  # 160 ms of speech opens a turn, or interrupts the agent
 PAUSE_MS = 600  # this much silence closes it
+START_MS = START_FRAMES * FRAME_MS
 PAUSE_FRAMES = PAUSE_MS // FRAME_MS
 PREROLL_FRAMES = 10  # about 320 ms kept from before the turn opened
 MAX_FRAMES = 30_000 // FRAME_MS  # Whisper works on 30 seconds at a time
