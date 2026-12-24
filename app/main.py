@@ -96,7 +96,11 @@ async def interrupt(session: Session) -> None:
 async def handle_browser_event(session: Session, event: dict) -> None:
     if event["type"] == "playback_done":
         if session.state in (State.THINKING, State.SPEAKING):
-            await session.set_state(State.LISTENING)
+            if session.sent:
+                session.history.append({"role": "assistant", "content": " ".join(session.sent)})
+            await session.set_state(State.LISTENING)    
+
+            
 
     elif event["type"] == "flushed":
         stop_ms = START_MS + round((time.perf_counter() - session.interrupted_at) * 1000)
@@ -157,7 +161,7 @@ async def run_turn(session: Session) -> None:
     reply = "".join(reply_parts).strip()
     if not reply:
         raise RuntimeError("The LLM returned an empty reply")
-    session.history.append({"role": "assistant", "content": reply})
+    
 
     timings = {"audio_in": round(len(audio) / 16_000, 2), "stt": round(t1 - t0, 3)}
     if "first_audio" in marks:
