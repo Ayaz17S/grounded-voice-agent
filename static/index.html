@@ -4,13 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="data:,">
-<title>Voice agent - Stage 1</title>
+<title>Voice agent - Stage 2</title>
 <style>
   body { font: 16px/1.5 system-ui, sans-serif; max-width: 640px; margin: 40px auto; padding: 0 16px; color: #1c2430; }
   h1 { font-size: 1.3rem; }
-  button { font: inherit; padding: 14px 24px; border: 0; border-radius: 8px; background: #1f5eff; color: #fff; cursor: pointer; touch-action: none; user-select: none; }
+  button { font: inherit; padding: 14px 24px; border: 0; border-radius: 8px; background: #1f5eff; color: #fff; cursor: pointer; }
   button:disabled { background: #9aa5b8; cursor: default; }
-  button.recording { background: #c62828; }
+  #status { font-weight: 600; }
   #log { margin: 24px 0; padding: 0; list-style: none; }
   #log li { padding: 8px 0; border-bottom: 1px solid #e3e7ee; }
   .error { color: #b00020; }
@@ -18,9 +18,8 @@
 </style>
 </head>
 <body>
-<h1>Voice agent: Stage 1</h1>
-<button id="connect">Connect microphone</button>
-<button id="talk" hidden disabled>Hold to talk</button>
+<h1>Voice agent: Stage 2</h1>
+<button id="connect">Start talking</button>
 <p id="status">Not connected</p>
 <ul id="log"></ul>
 <p class="numbers" id="timings"></p>
@@ -28,7 +27,10 @@
 
 <script>
 const $ = (id) => document.getElementById(id);
-let ws, recorder, chunks = [], releasedAt = 0, busy = false, worstPing = 0;
+let ws, replyLine = null;
+let micOpen = false;        // are we sending audio to the server?
+let playQueue = [], playing = false, turnDone = false;
+let stoppedAt = 0, heardFirstSound = false, worstPing = 0;
 
 function setStatus(text) { $("status").textContent = text; }
 
@@ -37,21 +39,27 @@ function addLine(text, className = "") {
   li.textContent = text;
   li.className = className;
   $("log").append(li);
+  return li;
 }
 
-function ready(text = "Ready. Hold the button and speak.") {
-  busy = false;
-  $("talk").disabled = false;
+function listen(text = "Listening. Just speak.") {
+  micOpen = true;
   setStatus(text);
 }
 
 $("connect").addEventListener("click", async () => {
   $("connect").disabled = true;
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    recorder = new MediaRecorder(stream);
-    recorder.ondataavailable = (e) => chunks.push(e.data);
-    recorder.onstop = sendRecording;
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
+    });
+    const context = new AudioContext({ sampleRate: 16000 });
+    await context.audioWorklet.addModule("/static/mic-worklet.js");
+    const mic = new AudioWorkletNode(context, "mic-processor");
+    mic.port.onmessage = (event) => {
+      if (micOpen && ws?.readyState === WebSocket.OPEN) ws.send(event.data);
+    };
+    context.createMediaStreamSource(stream).connect(mic);
     openSocket();
   } catch (err) {
     $("connect").disabled = false;
@@ -62,73 +70,83 @@ $("connect").addEventListener("click", async () => {
 function openSocket() {
   ws = new WebSocket(`ws://${location.host}/ws`);
   ws.binaryType = "arraybuffer";
-  ws.onopen = () => {
-    $("connect").hidden = true;
-    $("talk").hidden = false;
-    ready();
-  };
-  ws.onclose = () => {
-    $("talk").disabled = true;
-    setStatus("Disconnected. Reload the page to reconnect.");
-  };
+  ws.onopen = () => { $("connect").hidden = true; listen(); };
+  ws.onclose = () => { micOpen = false; setStatus("Disconnected. Reload the page to reconnect."); };
   ws.onmessage = (event) => {
-    if (event.data instanceof ArrayBuffer) return play(event.data);
-    const msg = JSON.parse(event.data);
-    if (msg.type === "transcript") addLine("You: " + msg.text);
-    if (msg.type === "reply") addLine("Agent: " + msg.text);
-    if (msg.type === "empty") ready("I heard no speech. Try again.");
-    if (msg.type === "error") { addLine(msg.message, "error"); ready("That turn failed. Check the server log."); }
-    if (msg.type === "timings") {
-      $("timings").textContent = `Server: stt ${msg.stt}s | llm ${msg.llm}s | tts ${msg.tts}s | total ${msg.total}s\n` + $("timings").textContent;
+    if (event.data instanceof ArrayBuffer) {
+      playQueue.push(event.data);
+      playNext();
+      return;
     }
+    const msg = JSON.parse(event.data);
+    handlers[msg.type]?.(msg);
   };
 }
 
-function startTalking() {
-  if (busy || $("talk").disabled || recorder.state !== "inactive") return;
-  chunks = [];
-  worstPing = 0;
-  recorder.start();
-  $("talk").classList.add("recording");
-  setStatus("Listening...");
-}
+const handlers = {
+  speech_start() {
+    worstPing = 0;
+    setStatus("Hearing you...");
+  },
+  speech_end(msg) {
+    micOpen = false;
+    stoppedAt = performance.now() - msg.pause_ms;
+    heardFirstSound = false;
+    turnDone = false;
+    replyLine = null;
+    setStatus("Thinking...");
+  },
+  transcript(msg) { addLine("You: " + msg.text); },
+  reply_delta(msg) {
+    replyLine ??= addLine("Agent: ");
+    replyLine.textContent += msg.text;
+  },
+  empty() { listen("I heard no words. Try again."); },
+  error(msg) {
+    addLine(msg.message, "error");
+    turnDone = true;
+    finishTurnIfQuiet();
+  },
+  done(msg) {
+    const t = msg.timings;
+    const line = t.ttfa === undefined
+      ? `Server: heard ${t.audio_in}s of audio | stt ${t.stt}s | no audio sent`
+      : `Server: heard ${t.audio_in}s of audio | stt ${t.stt}s | llm ${t.llm}s | tts ${t.tts}s | ttfa ${t.ttfa}s`;
+    $("timings").textContent = line + "\n" + $("timings").textContent;
+    turnDone = true;
+    finishTurnIfQuiet();
+  },
+};
 
-function stopTalking() {
-  if (!recorder || recorder.state !== "recording") return;
-  busy = true;
-  releasedAt = performance.now();
-  recorder.stop();
-  $("talk").classList.remove("recording");
-  $("talk").disabled = true;
-  setStatus("Thinking...");
-}
-
-$("talk").addEventListener("pointerdown", (e) => {
-  $("talk").setPointerCapture(e.pointerId);
-  startTalking();
-});
-$("talk").addEventListener("pointerup", stopTalking);
-$("talk").addEventListener("pointercancel", stopTalking);
-
-function sendRecording() {
-  ws.send(new Blob(chunks, { type: recorder.mimeType }));
-}
-
-async function play(buffer) {
-  const url = URL.createObjectURL(new Blob([buffer], { type: "audio/mpeg" }));
+async function playNext() {
+  if (playing || playQueue.length === 0) return;
+  playing = true;
+  const url = URL.createObjectURL(new Blob([playQueue.shift()], { type: "audio/mpeg" }));
   const audio = new Audio(url);
+  const finished = () => {
+    URL.revokeObjectURL(url);
+    playing = false;
+    playNext();
+    finishTurnIfQuiet();
+  };
   audio.onplaying = () => {
-    const seconds = ((performance.now() - releasedAt) / 1000).toFixed(2);
-    addLine(`Release to first sound: ${seconds}s`, "numbers");
+    if (heardFirstSound) return;
+    heardFirstSound = true;
+    const seconds = ((performance.now() - stoppedAt) / 1000).toFixed(2);
+    addLine(`You stopped to first sound: ${seconds}s`, "numbers");
     setStatus("Speaking...");
   };
-  audio.onended = () => { URL.revokeObjectURL(url); ready(); };
+  audio.onended = finished;
   try {
     await audio.play();
   } catch (err) {
     addLine("Playback error: " + err.message, "error");
-    ready();
+    finished();
   }
+}
+
+function finishTurnIfQuiet() {
+  if (turnDone && !playing && playQueue.length === 0) listen();
 }
 
 async function pingLoop() {
@@ -137,7 +155,7 @@ async function pingLoop() {
     await fetch("/ping", { cache: "no-store" });
     const ms = Math.round(performance.now() - start);
     worstPing = Math.max(worstPing, ms);
-    $("ping").textContent = `Server ping: ${ms} ms | worst since you last pressed talk: ${worstPing} ms`;
+    $("ping").textContent = `Server ping: ${ms} ms | worst since you last started speaking: ${worstPing} ms`;
   } catch {
     $("ping").textContent = "Server ping: no answer";
   }

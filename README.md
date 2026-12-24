@@ -3,18 +3,30 @@
 A real-time voice agent built in stages, from a simple talking loop to a
 measured, interruptible agent that completes real tasks.
 
-**Current stage: 1 - basic talking loop (push-to-talk, no streaming)**
+**Current stage: 2 - streaming and voice detection (hands-free)**
 
 ## Run (Windows PowerShell, 64-bit Python 3.12 or 3.13)
 
 ```powershell
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-Copy-Item .env.example .env    # then add your LLM_API_KEY
+```
+
+Create a file named `.env` (never commit it):
+
+```
+LLM_API_KEY=your_groq_key
+LLM_BASE_URL=https://api.groq.com/openai/v1
+LLM_MODEL=openai/gpt-oss-20b
+WHISPER_MODEL=base.en
+TTS_VOICE=en-US-AriaNeural
+```
+
+```powershell
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --port 8000 --no-access-log
 ```
 
-Open http://localhost:8000.
+Open http://localhost:8000 in Chrome or Edge.
 
 ## Ideas used
 

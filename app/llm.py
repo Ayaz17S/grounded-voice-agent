@@ -1,5 +1,6 @@
 """Brain: a frozen LLM behind an API. We only ever change what we send it."""
 import os
+from collections.abc import AsyncIterator
 
 from openai import AsyncOpenAI
 
@@ -21,9 +22,12 @@ def create_client() -> None:
     )
 
 
-async def generate_reply(history: list[dict]) -> str:
-    response = await _client.chat.completions.create(
+async def stream_reply(history: list[dict]) -> AsyncIterator[str]:
+    stream = await _client.chat.completions.create(
         model=os.getenv("LLM_MODEL", "openai/gpt-oss-20b"),
         messages=[{"role": "system", "content": SYSTEM_PROMPT}, *history],
+        stream=True,
     )
-    return (response.choices[0].message.content or "").strip()
+    async for chunk in stream:
+        if chunk.choices and chunk.choices[0].delta.content:
+            yield chunk.choices[0].delta.content
