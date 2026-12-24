@@ -16,3 +16,9 @@
 - **Bugs:** after an interruption, the page still thought a sound was playing, so later replies were silent. The server also saved the full reply to memory before I had heard it.
 - **Takeaway:** something that can end in two ways needs the right clean-up for both. "Sent" doesn't mean "heard".
 - **Still open:** background noise can interrupt the agent.
+
+## Stage 4: Doing real tasks
+
+- **Metric:** 4 of 4 task tests passed (book, refuse a double booking, cancel, ask for missing details), checked against the database.
+- **Bugs:** a timeout cancelled the booking job, so the agent went silent. Cancelling never called `commit()`, so the agent said "cancelled" while the booking was still active.
+- **Takeaway:** don't trust what the agent says, or even an "ok" from your own code. Check the database.
