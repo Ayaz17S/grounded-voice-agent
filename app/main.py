@@ -203,7 +203,7 @@ async def use_tool(session: Session, call: llm.ToolCall, say_filler: Callable[[]
     await session.ws.send_json({"type": "tool", "text": f"{call.name} {call.arguments}"})
     session.tool = asyncio.create_task(run_and_remember(session, call))
     try:
-        await asyncio.wait_for(session.tool, timeout=FILLER_AFTER_S)
+        await asyncio.wait_for(asyncio.shield(session.tool), timeout=FILLER_AFTER_S)
     except TimeoutError:
         say_filler()
         await asyncio.shield(session.tool)
