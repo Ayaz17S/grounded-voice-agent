@@ -108,6 +108,7 @@ const handlers = {
       current = null;
     }
     playQueue = [];
+    playing = false;
     tellServer({ type: "flushed", clips: clipsPlayed, fraction });
   },
   interrupted(msg) {
