@@ -13,3 +13,5 @@ async def split_clauses(tokens: AsyncIterator[str]) -> AsyncIterator[str]:
         while match := CLAUSE_END.search(buffer, MIN_CHARS):
             yield buffer[: match.end()].strip()
             buffer = buffer[match.end() :]
+    if buffer.strip():
+        yield buffer.strip()
