@@ -3,36 +3,182 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="icon" href="data:,">
-<title>Voice agent - Stage 7</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='15' fill='%232c50c4'/%3E%3Ccircle cx='16' cy='16' r='9' fill='white'/%3E%3C/svg%3E">
+<title>Voice agent: book the table</title>
 <style>
-  body { font: 16px/1.5 system-ui, sans-serif; max-width: 640px; margin: 40px auto; padding: 0 16px; color: #1c2430; }
-  h1 { font-size: 1.3rem; }
-  h2 { font-size: 1rem; }
-  button { font: inherit; padding: 14px 24px; border: 0; border-radius: 8px; background: #1f5eff; color: #fff; cursor: pointer; }
-  button:disabled { background: #9aa5b8; cursor: default; }
-  #status { font-weight: 600; }
-  #log { margin: 24px 0; padding: 0; list-style: none; }
-  #log li { padding: 8px 0; border-bottom: 1px solid #e3e7ee; }
-  .error { color: #b00020; }
-  table { width: 100%; border-collapse: collapse; margin: 8px 0 24px; }
-  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #e3e7ee; }
-  tr.cancelled { color: #8a94a6; text-decoration: line-through; }
-  .numbers { font-family: ui-monospace, Consolas, monospace; font-size: 14px; color: #4a5568; white-space: pre-line; }
+  @font-face {
+    font-family: Gabarito;
+    src: url("/static/fonts/gabarito.woff2") format("woff2");
+    font-weight: 400 900;
+    font-display: swap;
+  }
+  :root {
+    --cloth: #cfe0da;        /* the tablecloth behind everything */
+    --porcelain: #ffffff;
+    --ink: #17213f;
+    --ink-soft: #4d5872;
+    --cobalt: #2c50c4;       /* you, and listening */
+    --yolk: #e39a00;         /* the agent, and speaking */
+    --leaf: #00a884;         /* thinking */
+    --tomato: #b8321f;       /* errors and cancelled */
+    color-scheme: light;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--cloth);
+    color: var(--ink);
+    font: 400 1.0625rem/1.5 Gabarito, system-ui, sans-serif;
+  }
+  h1, h2, p { margin: 0; }
+  a { color: var(--cobalt); text-underline-offset: 3px; }
+  :focus-visible { outline: 3px solid var(--cobalt); outline-offset: 3px; }
+
+  .page {
+    max-width: 1240px;
+    margin: 0 auto;
+    padding: clamp(24px, 4vw, 56px) clamp(16px, 4vw, 48px);
+    display: grid;
+    grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+    gap: 32px clamp(32px, 5vw, 72px);
+    align-items: start;
+  }
+
+  /* ---------- left: the plate ---------- */
+  .table { position: sticky; top: clamp(24px, 4vw, 56px); }
+  h1 { font-size: clamp(2.1rem, 4.2vw, 3.3rem); font-weight: 700; line-height: 1.02; letter-spacing: -0.02em; text-wrap: balance; }
+  .intro { margin-top: 12px; max-width: 42ch; color: var(--ink-soft); }
+  .plate { position: relative; width: 100%; max-width: 500px; aspect-ratio: 1; margin: 28px auto 0; }
+  .plate canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .middle {
+    position: absolute; inset: 25%;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 14px; text-align: center;
+  }
+  #status { font-size: clamp(1.1rem, 1.9vw, 1.4rem); font-weight: 600; line-height: 1.2; text-wrap: balance; }
+  #status.long { font-size: 1rem; }
+  button {
+    font: inherit; font-weight: 600; font-size: 1.125rem;
+    padding: 14px 26px; border: 0; border-radius: 999px;
+    background: var(--cobalt); color: #fff; cursor: pointer;
+  }
+  button:hover { background: #2340a3; }
+  button:disabled { background: #8b96ae; cursor: default; }
+  [hidden] { display: none !important; }
+  .key { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 20px; margin-top: 16px; padding: 0; list-style: none; color: var(--ink-soft); font-size: 0.95rem; }
+  .key li::before { content: ""; display: inline-block; width: 4px; height: 14px; margin-right: 8px; border-radius: 2px; vertical-align: -2px; background: var(--c); }
+
+  /* ---------- right: talk, bookings, speed ---------- */
+  .side { display: grid; grid-template-columns: minmax(0, 1fr); gap: 36px; min-width: 0; }
+  h2 { font-size: 1.35rem; font-weight: 700; line-height: 1.2; margin-bottom: 12px; }
+
+  .talk { background: var(--porcelain); border-radius: 20px; padding: 22px 24px; height: min(56vh, 520px); min-height: 320px; overflow-y: auto; }
+  #log { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 14px; }
+  #log:empty { display: none; }
+  .hint { color: var(--ink-soft); }
+  .hint ul { margin: 12px 0 0; padding: 0; list-style: none; color: var(--ink); font-size: 1.2rem; line-height: 1.7; }
+  #log:not(:empty) + .hint { display: none; }
+  #log li { max-width: 52ch; overflow-wrap: anywhere; }
+  .you, .agent { padding-left: 14px; border-left: 4px solid var(--cobalt); font-size: 1.125rem; }
+  .agent { border-color: var(--yolk); }
+  .speaker { display: block; font-size: 0.875rem; color: var(--ink-soft); }
+  .unheard { color: #6e7890; text-decoration: line-through; text-decoration-color: #b3bbcb; }
+  .numbers { padding-left: 18px; font-size: 0.95rem; color: var(--ink-soft); }
+  .numbers + .numbers { margin-top: -10px; }
+  .error { padding-left: 18px; color: var(--tomato); font-weight: 600; }
+
+  .scroll { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th { font-weight: 400; font-size: 0.95rem; color: var(--ink-soft); }
+  th, td { text-align: left; padding: 9px 16px 9px 0; border-bottom: 1px solid #a9c2b9; white-space: nowrap; }
+  td:nth-child(2) { font-weight: 600; white-space: normal; }
+  tr.cancelled td { color: #55635f; font-weight: 400; }
+  tr.cancelled td:not(:last-child) { text-decoration: line-through; }
+  tr.new td { animation: written 2.4s ease-out; }
+  @keyframes written { from { background: #fff3cf; } }
+  #no-bookings { color: var(--ink-soft); }
+
+  .steps { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 0 0 12px; padding: 0; list-style: none; font-size: 0.95rem; color: var(--ink-soft); }
+  .steps li::before { content: ""; display: inline-block; width: 11px; height: 11px; margin-right: 7px; border-radius: 3px; background: var(--c); }
+  #timings { margin: 0; padding: 0; list-style: none; display: grid; gap: 14px; }
+  #timings p { font-size: 0.95rem; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
+  #timings strong { color: var(--ink); font-weight: 600; }
+  .bar { display: flex; gap: 2px; height: 16px; margin-top: 5px; background: var(--porcelain); border-radius: 0 4px 4px 0; }
+  .bar span { min-width: 2px; background: var(--c); }
+  .bar span:last-child { border-radius: 0 4px 4px 0; }
+  .foot { margin-top: 16px; font-size: 0.95rem; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
+
+  @media (max-width: 820px) {
+    .page { grid-template-columns: minmax(0, 1fr); }
+    .table { position: static; }
+    .plate { max-width: 400px; margin-top: 20px; }
+    th, td { padding-right: 12px; }
+    .talk { height: auto; max-height: 60vh; min-height: 0; }
+  }
+  @media (prefers-reduced-motion: reduce) { tr.new td { animation: none; } }
 </style>
 </head>
 <body>
-<h1>Voice agent: Stage 7</h1>
-<button id="connect">Start talking</button>
-<p id="status">Not connected</p>
-<ul id="log"></ul>
-<h2>Bookings in the database</h2>
-<table>
-  <thead><tr><th>No.</th><th>Name</th><th>Day</th><th>Time</th><th>Status</th></tr></thead>
-  <tbody id="bookings"></tbody>
-</table>
-<p class="numbers" id="timings"></p>
-<p class="numbers" id="ping"></p>
+<main class="page">
+  <section class="table">
+    <h1>Book the table by talking</h1>
+    <p class="intro">This restaurant has one table. Say a name, a day and a time. You can interrupt whenever you like.</p>
+    <div class="plate">
+      <canvas id="plate" aria-hidden="true"></canvas>
+      <div class="middle">
+        <p id="status" role="status">Not connected</p>
+        <button id="connect">Start talking</button>
+        <button id="reload" hidden>Reload the page</button>
+      </div>
+    </div>
+    <ul class="key">
+      <li style="--c: var(--cobalt)">Your voice</li>
+      <li style="--c: var(--yolk)">The agent's voice</li>
+    </ul>
+  </section>
+
+  <div class="side">
+    <section>
+      <h2>Conversation</h2>
+      <div class="talk" id="talk" tabindex="0" role="log" aria-label="Conversation">
+        <ul id="log"></ul>
+        <div class="hint">
+          Things you can say:
+          <ul>
+            <li>“Book a table for John tomorrow at 7 pm.”</li>
+            <li>“Actually, make it 8 pm instead.”</li>
+            <li>“Cancel booking number 3.”</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>Bookings in the database</h2>
+      <p id="no-bookings">No bookings yet.</p>
+      <div class="scroll" id="book" hidden>
+        <table>
+          <thead><tr><th>No.</th><th>Name</th><th>Day</th><th>Time</th><th>Status</th></tr></thead>
+          <tbody id="bookings"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section>
+      <h2>Wait before each reply</h2>
+      <ul class="steps">
+        <li style="--c: #7f8ba3">Making sure you finished</li>
+        <li style="--c: var(--cobalt)">Listen</li>
+        <li style="--c: var(--leaf)">Think</li>
+        <li style="--c: var(--yolk)">Speak</li>
+      </ul>
+      <ul id="timings"></ul>
+      <p class="foot" id="no-timings">Each turn adds a bar here.</p>
+      <p class="foot" id="ping"></p>
+      <p class="foot"><a href="http://localhost:3000" target="_blank" rel="noopener">Open the full dashboard</a> (only when running in Docker)</p>
+    </section>
+  </div>
+</main>
 
 <script>
 const $ = (id) => document.getElementById(id);
@@ -41,15 +187,36 @@ let playQueue = [], playing = false, turnDone = false;
 let current = null, clipsPlayed = 0;   // what is playing now, and how many finished
 let stoppedAt = 0, heardFirstSound = false, worstPing = 0;
 
-function setStatus(text) { $("status").textContent = text; }
+function setStatus(text) {
+  $("status").textContent = text;
+  $("status").classList.toggle("long", text.length > 60);
+}
 
-function addLine(text, className = "") {
-  const li = document.createElement("li");
-  li.textContent = text;
-  li.className = className;
+function make(tag, className, text) {
+  const element = document.createElement(tag);
+  element.className = className;
+  element.textContent = text;
+  return element;
+}
+
+function addToLog(li) {
   $("log").append(li);
+  scrollToEnd();
   return li;
 }
+
+function addLine(text, className = "") { return addToLog(make("li", className, text)); }
+
+// Adds "You" or "Agent" with what was said. Returns the part that holds the words.
+function addSpeech(speaker, text) {
+  const li = make("li", speaker === "You" ? "you" : "agent", "");
+  const words = make("span", "", text);
+  li.append(make("span", "speaker", speaker), words);
+  addToLog(li);
+  return words;
+}
+
+function scrollToEnd() { $("talk").scrollTop = $("talk").scrollHeight; }
 
 const STATE_TEXT = {
   LISTENING: "Listening. Just speak.",
@@ -59,6 +226,8 @@ const STATE_TEXT = {
 };
 
 function tellServer(event) { ws.send(JSON.stringify(event)); }
+
+$("reload").addEventListener("click", () => location.reload());
 
 $("connect").addEventListener("click", async () => {
   $("connect").disabled = true;
@@ -71,6 +240,7 @@ $("connect").addEventListener("click", async () => {
     const mic = new AudioWorkletNode(context, "mic-processor");
     mic.port.onmessage = (event) => {
       if (ws?.readyState === WebSocket.OPEN) ws.send(event.data);
+      micLevel = Math.max(micLevel, loudness(new Int16Array(event.data), 32768));
     };
     context.createMediaStreamSource(stream).connect(mic);
     openSocket();
@@ -87,7 +257,11 @@ function openSocket() {
   ws = new WebSocket(`ws://${location.host}/ws?session_id=${id}`);
   ws.binaryType = "arraybuffer";
   ws.onopen = () => { $("connect").hidden = true; };
-  ws.onclose = () => { setStatus("Disconnected. Reload the page to reconnect."); };
+  ws.onclose = () => {
+    setStatus("Disconnected. Reload the page to reconnect.");
+    $("connect").hidden = true;
+    $("reload").hidden = false;
+  };
   ws.onmessage = (event) => {
     if (event.data instanceof ArrayBuffer) {
       playQueue.push(event.data);
@@ -125,15 +299,18 @@ const handlers = {
     tellServer({ type: "flushed", clips: clipsPlayed, fraction });
   },
   interrupted(msg) {
-    const heard = msg.heard ? `You heard: "${msg.heard}"` : "It hadn't started speaking.";
+    const crossedOut = crossOutUnheard(msg.heard);
+    let heard = "It hadn't started speaking.";
+    if (msg.heard) heard = crossedOut ? "You never heard the crossed-out words." : `You heard: "${msg.heard}"`;
     addLine(`Interrupted. Stopped in ${msg.stop_ms} ms. ${heard}`, "numbers");
   },
-  transcript(msg) { addLine("You: " + msg.text); },
+  transcript(msg) { addSpeech("You", msg.text); },
   reply_delta(msg) {
-    replyLine ??= addLine("Agent: ");
+    replyLine ??= addSpeech("Agent", "");
     replyLine.textContent += msg.text;
+    scrollToEnd();
   },
-  tool(msg) { addLine("Tool: " + msg.text, "numbers"); },
+  tool(msg) { addLine(describeTool(msg.text), "numbers"); },
   empty() {
     addLine("I heard no words.", "numbers");
     turnDone = true;
@@ -145,11 +322,7 @@ const handlers = {
     finishTurnIfQuiet();
   },
   done(msg) {
-    const t = msg.timings;
-    const line = t.ttfa === undefined
-      ? `Server: heard ${t.audio_in}s of audio | stt ${t.stt}s | no audio sent`
-      : `Server: heard ${t.audio_in}s of audio | stt ${t.stt}s | llm ${t.llm}s | tts ${t.tts}s | ttfa ${t.ttfa}s`;
-    $("timings").textContent = line + "\n" + $("timings").textContent;
+    addTimings(msg.timings);
     turnDone = true;
     finishTurnIfQuiet();
   },
@@ -158,9 +331,11 @@ const handlers = {
 async function playNext() {
   if (playing || playQueue.length === 0) return;
   playing = true;
-  const url = URL.createObjectURL(new Blob([playQueue.shift()], { type: "audio/mpeg" }));
+  const bytes = playQueue.shift();
+  const url = URL.createObjectURL(new Blob([bytes], { type: "audio/mpeg" }));
   const audio = new Audio(url);
   current = audio;
+  measureClip(audio, bytes);
   const finished = () => {
     URL.revokeObjectURL(url);
     playing = false;
@@ -192,13 +367,180 @@ function finishTurnIfQuiet() {
   }
 }
 
+// ---------- showing things in plain words ----------
+
+// Crosses out the part of the reply that was never played. Returns false if the
+// heard words don't line up with the reply.
+function crossOutUnheard(heard) {
+  if (!replyLine) return false;
+  const words = heard.split(/\s+/).filter(Boolean);
+  const pieces = replyLine.textContent.split(/(\s+)/);   // words and the gaps between them
+  const replyWords = pieces.filter((piece) => piece.trim());
+  // The agent may say "One moment..." first. Those words are not in the reply, so skip them.
+  let skip = 0;
+  while (skip < words.length && words.slice(skip).some((word, i) => word !== replyWords[i])) skip += 1;
+  const count = words.length - skip;   // how many words of the reply were heard
+  if (words.length > 0 && count === 0) return false;
+  if (count >= replyWords.length) return false;
+  let end = 0;
+  for (let seen = 0; seen < count; end += 1) if (pieces[end].trim()) seen += 1;
+  replyLine.replaceChildren(pieces.slice(0, end).join(""), make("span", "unheard", pieces.slice(end).join("")));
+  return true;
+}
+
+function niceDay(day) {
+  const date = new Date(day + "T00:00");
+  if (isNaN(date)) return day;
+  const options = { weekday: "short", day: "numeric", month: "short" };
+  if (date.getFullYear() !== new Date().getFullYear()) options.year = "numeric";
+  return date.toLocaleDateString("en-GB", options);
+}
+
+// Turns 'create_booking {"name": ...}' into a sentence. Unknown text is shown as it is.
+function describeTool(text) {
+  const space = text.indexOf(" ");
+  const name = text.slice(0, space);
+  try {
+    const data = JSON.parse(text.slice(space + 1));
+    if (name === "create_booking") return `Trying to book: ${data.name}, ${niceDay(data.day)}, ${data.time}`;
+    if (name === "cancel_booking") return `Trying to cancel booking ${data.booking_id}`;
+    if (name !== "result") return text;
+    if (!data.ok) return `Not done: ${data.error}`;
+    return data.status === "cancelled"
+      ? `Cancelled: booking ${data.booking_id}`
+      : `Booked: number ${data.booking_id}, ${data.name}, ${niceDay(data.day)}, ${data.time}`;
+  } catch {
+    return text;
+  }
+}
+
+let longestWait = 6;   // seconds that fill the full width, so bars can be compared
+
+function addTimings(t) {
+  $("no-timings").hidden = true;
+  const li = document.createElement("li");
+  const text = document.createElement("p");
+  li.append(text);
+  $("timings").prepend(li);
+  if (t.ttfa === undefined) {
+    text.textContent = `No sound was sent. Heard ${t.audio_in}s of audio, listen ${t.stt}s.`;
+    return;
+  }
+  const wait = Math.max(0, t.ttfa - t.stt - t.llm - t.tts);
+  text.append(make("strong", "", `${t.ttfa.toFixed(2)}s`),
+    ` in total: ${wait.toFixed(2)} making sure, ${t.stt.toFixed(2)} listen, ${t.llm.toFixed(2)} think, ${t.tts.toFixed(2)} speak`);
+  const bar = make("div", "bar", "");
+  const steps = [
+    ["Making sure you finished", wait, "#7f8ba3"],
+    ["Listen", t.stt, "var(--cobalt)"],
+    ["Think", t.llm, "var(--leaf)"],
+    ["Speak", t.tts, "var(--yolk)"],
+  ];
+  for (const [name, seconds, color] of steps) {
+    const part = document.createElement("span");
+    part.title = `${name}: ${seconds.toFixed(2)}s`;
+    part.style.setProperty("--c", color);
+    part.dataset.seconds = seconds;
+    bar.append(part);
+  }
+  li.append(bar);
+  longestWait = Math.max(longestWait, t.ttfa);
+  for (const part of $("timings").querySelectorAll(".bar span")) {
+    part.style.width = `${(part.dataset.seconds / longestWait) * 100}%`;
+  }
+}
+
+// ---------- the plate: the last 10 seconds of sound, drawn around the rim ----------
+
+const TICKS = 160, TICK_MS = 62.5;
+const COLOR = { you: "#2c50c4", agent: "#e39a00" };
+const calm = matchMedia("(prefers-reduced-motion: reduce)");
+const ticks = Array.from({ length: TICKS }, () => ({ level: 0, who: "you" }));
+let head = 0, micLevel = 0, lastTick = performance.now();
+
+function loudness(samples, fullScale) {
+  let sum = 0;
+  for (const sample of samples) sum += (sample / fullScale) ** 2;
+  return Math.min(1, Math.sqrt(sum / samples.length) * 5);
+}
+
+// Measures a copy of the clip for the drawing. The sound that plays is not touched.
+async function measureClip(audio, bytes) {
+  try {
+    const decoder = new OfflineAudioContext(1, 1, 16000);
+    const samples = (await decoder.decodeAudioData(bytes.slice(0))).getChannelData(0);
+    const size = 16000 * TICK_MS / 1000;
+    audio.levels = [];
+    for (let i = 0; i < samples.length; i += size) {
+      audio.levels.push(loudness(samples.subarray(i, i + size), 1));
+    }
+  } catch { /* only the drawing is lost */ }
+}
+
+function drawPlate() {
+  const canvas = $("plate");
+  const size = canvas.clientWidth, ratio = devicePixelRatio || 1;
+  if (canvas.width !== Math.round(size * ratio)) canvas.width = canvas.height = Math.round(size * ratio);
+  const g = canvas.getContext("2d");
+  g.setTransform(ratio, 0, 0, ratio, 0, 0);
+  g.clearRect(0, 0, size, size);
+  const middle = size / 2, R = size / 2;
+  const circle = (radius, fill, stroke, width) => {
+    g.beginPath();
+    g.arc(middle, middle, radius, 0, Math.PI * 2);
+    if (fill) { g.fillStyle = fill; g.fill(); }
+    if (stroke) { g.strokeStyle = stroke; g.lineWidth = width; g.stroke(); }
+  };
+  circle(R - 1, "#ffffff");
+  circle(R * 0.955, null, "#2c50c4", R * 0.014);
+  circle(R * 0.6, "#f5f8fa", "#d3dde3", 1.5);
+
+  g.lineCap = "round";
+  g.lineWidth = Math.max(1.5, R * 0.013);
+  const base = R * 0.775;
+  ticks.forEach((tick, i) => {
+    const age = (head - i + TICKS) % TICKS;
+    const angle = (i / TICKS) * Math.PI * 2 - Math.PI / 2;
+    const half = R * (0.004 + 0.125 * tick.level);
+    g.globalAlpha = tick.level < 0.03 ? 0.3 : 1 - 0.65 * (age / TICKS);
+    g.strokeStyle = COLOR[tick.who];
+    g.beginPath();
+    g.moveTo(middle + Math.cos(angle) * (base - half), middle + Math.sin(angle) * (base - half));
+    g.lineTo(middle + Math.cos(angle) * (base + half), middle + Math.sin(angle) * (base + half));
+    g.stroke();
+  });
+  g.globalAlpha = 1;
+}
+
+function plateLoop(now) {
+  if (ws?.readyState === WebSocket.OPEN && now - lastTick >= TICK_MS) {
+    // After a hidden tab wakes up, don't try to catch up.
+    lastTick = now - lastTick > 1000 ? now : lastTick + TICK_MS;
+    const agentTalks = current && !current.paused;
+    const level = agentTalks
+      ? current.levels?.[Math.floor(current.currentTime * 1000 / TICK_MS)] ?? 0
+      : micLevel;
+    micLevel = 0;
+    if (!calm.matches || level > 0.06) {
+      head = (head + 1) % TICKS;
+      ticks[head] = { level, who: agentTalks ? "agent" : "you" };
+      drawPlate();
+    }
+  }
+  requestAnimationFrame(plateLoop);
+}
+new ResizeObserver(drawPlate).observe($("plate"));
+requestAnimationFrame(plateLoop);
+
+// ---------- things we ask the server for, again and again ----------
+
 async function pingLoop() {
   const start = performance.now();
   try {
     await fetch("/ping", { cache: "no-store" });
     const ms = Math.round(performance.now() - start);
     worstPing = Math.max(worstPing, ms);
-    $("ping").textContent = `Server ping: ${ms} ms | worst since you last started speaking: ${worstPing} ms`;
+    $("ping").textContent = `Server ping: ${ms} ms. Worst since you last started speaking: ${worstPing} ms.`;
   } catch {
     $("ping").textContent = "Server ping: no answer";
   }
@@ -207,17 +549,26 @@ async function pingLoop() {
 pingLoop();
 
 // Shows what is really in the database, not what the agent claims.
+let shownBookings = "", seenIds = null;
 async function bookingsLoop() {
   try {
     const rows = await (await fetch("/bookings", { cache: "no-store" })).json();
-    $("bookings").replaceChildren(...rows.map((row) => {
-      const tr = document.createElement("tr");
-      tr.className = row.status;
-      for (const key of ["id", "name", "day", "time", "status"]) {
-        tr.insertCell().textContent = row[key];
-      }
-      return tr;
-    }));
+    if (JSON.stringify(rows) !== shownBookings) {
+      shownBookings = JSON.stringify(rows);
+      $("book").hidden = rows.length === 0;
+      $("no-bookings").hidden = rows.length > 0;
+      $("bookings").replaceChildren(...rows.map((row) => {
+        const tr = document.createElement("tr");
+        tr.className = row.status;
+        if (seenIds && !seenIds.has(row.id)) tr.classList.add("new");
+        const status = row.status[0].toUpperCase() + row.status.slice(1);
+        for (const value of [row.id, row.name, niceDay(row.day), row.time, status]) {
+          tr.insertCell().textContent = value;
+        }
+        return tr;
+      }));
+      seenIds = new Set(rows.map((row) => row.id));
+    }
   } catch { /* the server is restarting, so try again */ }
   setTimeout(bookingsLoop, 1000);
 }

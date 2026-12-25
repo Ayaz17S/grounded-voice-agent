@@ -11,171 +11,22 @@
   "editable": true,
   "panels": [
     {
-      "id": 1,
-      "type": "stat",
-      "title": "Finished turns",
-      "description": "",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
+      "id": 101,
+      "type": "row",
+      "title": "How long you wait",
+      "collapsed": false,
       "gridPos": {
         "x": 0,
         "y": 0,
-        "w": 8,
-        "h": 4
+        "w": 24,
+        "h": 1
       },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "round(sum(increase(voice_turns_total{result=\"ok\"}[$__range])))",
-          "legendFormat": "turns",
-          "instant": true,
-          "range": false
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "none",
-          "color": {
-            "mode": "fixed",
-            "fixedColor": "text"
-          },
-          "decimals": 0,
-          "noValue": "no data yet"
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "colorMode": "value",
-        "graphMode": "none",
-        "textMode": "value_and_name",
-        "orientation": "vertical"
-      }
-    },
-    {
-      "id": 2,
-      "type": "stat",
-      "title": "Interruptions",
-      "description": "",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 8,
-        "y": 0,
-        "w": 8,
-        "h": 4
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "round(sum(increase(voice_stop_seconds_count[$__range])))",
-          "legendFormat": "interruptions",
-          "instant": true,
-          "range": false
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "none",
-          "color": {
-            "mode": "fixed",
-            "fixedColor": "text"
-          },
-          "decimals": 0,
-          "noValue": "no data yet"
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "colorMode": "value",
-        "graphMode": "none",
-        "textMode": "value_and_name",
-        "orientation": "vertical"
-      }
-    },
-    {
-      "id": 3,
-      "type": "stat",
-      "title": "Error rate",
-      "description": "Failed turns out of all turns that had words in them",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 16,
-        "y": 0,
-        "w": 8,
-        "h": 4
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "sum(increase(voice_turns_total{result=\"error\"}[$__range])) / sum(increase(voice_turns_total{result=~\"ok|error\"}[$__range]))",
-          "legendFormat": "errors",
-          "instant": true,
-          "range": false
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "percentunit",
-          "color": {
-            "mode": "fixed",
-            "fixedColor": "text"
-          },
-          "decimals": 0,
-          "noValue": "no data yet"
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "colorMode": "value",
-        "graphMode": "none",
-        "textMode": "value_and_name",
-        "orientation": "vertical"
-      }
+      "panels": []
     },
     {
       "id": 4,
       "type": "stat",
-      "title": "First sound: undisturbed turns",
+      "title": "Wait for a normal reply",
       "description": "From when you stop talking to the first sound",
       "datasource": {
         "type": "prometheus",
@@ -183,9 +34,9 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 4,
+        "y": 1,
         "w": 12,
-        "h": 5
+        "h": 4
       },
       "targets": [
         {
@@ -227,12 +78,49 @@
           "unit": "s",
           "color": {
             "mode": "fixed",
-            "fixedColor": "text"
+            "fixedColor": "#338ced"
           },
           "decimals": 2,
           "noValue": "no data yet"
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "p50"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Half the turns are under"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "p95"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "95% are under"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "p99"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "99% are under"
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "reduceOptions": {
@@ -245,13 +133,17 @@
         "colorMode": "value",
         "graphMode": "none",
         "textMode": "value_and_name",
-        "orientation": "vertical"
+        "orientation": "vertical",
+        "text": {
+          "titleSize": 14,
+          "valueSize": 34
+        }
       }
     },
     {
       "id": 5,
       "type": "stat",
-      "title": "First sound: right after an interruption",
+      "title": "Wait for a reply right after you interrupted",
       "description": "From when you stop talking to the first sound",
       "datasource": {
         "type": "prometheus",
@@ -259,9 +151,9 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 4,
+        "y": 1,
         "w": 12,
-        "h": 5
+        "h": 4
       },
       "targets": [
         {
@@ -303,12 +195,49 @@
           "unit": "s",
           "color": {
             "mode": "fixed",
-            "fixedColor": "text"
+            "fixedColor": "#d28e05"
           },
           "decimals": 2,
           "noValue": "no data yet"
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "p50"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Half the turns are under"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "p95"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "95% are under"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "p99"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "99% are under"
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "reduceOptions": {
@@ -321,23 +250,27 @@
         "colorMode": "value",
         "graphMode": "none",
         "textMode": "value_and_name",
-        "orientation": "vertical"
+        "orientation": "vertical",
+        "text": {
+          "titleSize": 14,
+          "valueSize": 34
+        }
       }
     },
     {
       "id": 6,
       "type": "stat",
-      "title": "Time to stop when interrupted",
-      "description": "From when you start talking to silence",
+      "title": "Time to go quiet when you interrupt",
+      "description": "From when you start talking to silence. The numbers are estimates from ranges, so they can be a little off.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
       "gridPos": {
         "x": 0,
-        "y": 9,
+        "y": 5,
         "w": 12,
-        "h": 5
+        "h": 4
       },
       "targets": [
         {
@@ -379,12 +312,48 @@
           "unit": "s",
           "color": {
             "mode": "fixed",
-            "fixedColor": "text"
+            "fixedColor": "#9887ef"
           },
-          "decimals": 2,
           "noValue": "no data yet"
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "p50"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Half the stops are under"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "p95"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "95% are under"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "p99"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "99% are under"
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "reduceOptions": {
@@ -397,23 +366,27 @@
         "colorMode": "value",
         "graphMode": "none",
         "textMode": "value_and_name",
-        "orientation": "vertical"
+        "orientation": "vertical",
+        "text": {
+          "titleSize": 14,
+          "valueSize": 34
+        }
       }
     },
     {
       "id": 7,
       "type": "stat",
-      "title": "Turns behind each first-sound panel",
-      "description": "With few turns, p95 and p99 mean little",
+      "title": "How many turns are behind the waits",
+      "description": "With only a few turns, the 95% and 99% numbers mean little",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
       "gridPos": {
         "x": 12,
-        "y": 9,
+        "y": 5,
         "w": 12,
-        "h": 5
+        "h": 4
       },
       "targets": [
         {
@@ -438,7 +411,46 @@
           "decimals": 0,
           "noValue": "no data yet"
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "undisturbed"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Normal turns"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#338ced"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "after_interruption"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "After you interrupted"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#d28e05"
+                }
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "reduceOptions": {
@@ -451,23 +463,174 @@
         "colorMode": "value",
         "graphMode": "none",
         "textMode": "value_and_name",
-        "orientation": "vertical"
+        "orientation": "vertical",
+        "text": {
+          "titleSize": 14,
+          "valueSize": 34
+        }
+      }
+    },
+    {
+      "id": 102,
+      "type": "row",
+      "title": "What takes the time",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 9,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 9,
+      "type": "bargauge",
+      "title": "Where the time goes",
+      "description": "Average time of each step, over the time range at the top",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (step) (increase(voice_step_seconds_sum{step!=\"whole_turn\"}[$__range])) / (sum by (step) (increase(voice_step_seconds_count{step!=\"whole_turn\"}[$__range])) > 0)",
+          "legendFormat": "{{step}}",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "decimals": 2,
+          "min": 0,
+          "noValue": "no data yet"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "listen"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Listen (speech to text)"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#338ced"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "think"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Think (language model)"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#00a888"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "speak"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Speak (text to speech)"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#d28e05"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "tool"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Use the booking tool"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#9887ef"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "showUnfilled": false,
+        "valueMode": "text",
+        "namePlacement": "left",
+        "sizing": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "text": {
+          "titleSize": 14,
+          "valueSize": 18
+        }
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 10,
+        "w": 12,
+        "h": 8
       }
     },
     {
       "id": 8,
       "type": "timeseries",
-      "title": "Average time per step, over the last 5 minutes",
-      "description": "",
+      "title": "How each step changes over time",
+      "description": "Average over the last 5 minutes, at each point",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 0,
-        "y": 14,
-        "w": 24,
-        "h": 9
+        "x": 12,
+        "y": 10,
+        "w": 12,
+        "h": 8
       },
       "targets": [
         {
@@ -491,22 +654,461 @@
             "drawStyle": "line",
             "lineWidth": 2,
             "showPoints": "always",
-            "pointSize": 6,
-            "spanNulls": true
+            "pointSize": 5,
+            "spanNulls": true,
+            "lineInterpolation": "linear",
+            "fillOpacity": 0,
+            "axisBorderShow": false
           },
           "min": 0
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "listen"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Listen (speech to text)"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#338ced"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "think"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Think (language model)"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#00a888"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "speak"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Speak (text to speech)"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#d28e05"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "tool"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Use the booking tool"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#9887ef"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "whole_turn"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Whole turn"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#8e96a3"
+                }
+              },
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    8,
+                    6
+                  ]
+                }
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "legend": {
-          "displayMode": "list",
-          "placement": "bottom"
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "showLegend": true
         },
         "tooltip": {
           "mode": "multi"
         }
       }
+    },
+    {
+      "id": 103,
+      "type": "row",
+      "title": "How the turns went",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 18,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Finished turns",
+      "description": "Turns where the agent gave a full reply",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 19,
+        "w": 4,
+        "h": 7
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "round(sum(increase(voice_turns_total{result=\"ok\"}[$__range])))",
+          "legendFormat": "turns",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#338ced"
+          },
+          "decimals": 0,
+          "noValue": "no data yet"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "orientation": "vertical",
+        "justifyMode": "center",
+        "text": {
+          "valueSize": 44
+        }
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Interruptions",
+      "description": "Times the agent was cut off. Noise can cause these too.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 4,
+        "y": 19,
+        "w": 4,
+        "h": 7
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "round(sum(increase(voice_stop_seconds_count[$__range])))",
+          "legendFormat": "interruptions",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#d28e05"
+          },
+          "decimals": 0,
+          "noValue": "no data yet"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "orientation": "vertical",
+        "justifyMode": "center",
+        "text": {
+          "valueSize": 44
+        }
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Failed turns",
+      "description": "Failed turns out of all turns that had words in them",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 19,
+        "w": 4,
+        "h": 7
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(increase(voice_turns_total{result=\"error\"}[$__range])) / sum(increase(voice_turns_total{result=~\"ok|error\"}[$__range]))",
+          "legendFormat": "errors",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "color": {
+            "mode": "thresholds"
+          },
+          "decimals": 0,
+          "noValue": "no data yet",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#00a888",
+                "value": null
+              },
+              {
+                "color": "#eb6263",
+                "value": 1e-06
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "orientation": "vertical",
+        "justifyMode": "center",
+        "text": {
+          "valueSize": 44
+        }
+      }
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "How turns ended, minute by minute",
+      "description": "",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "interval": "1m",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "round(sum by (result) (increase(voice_turns_total[1m])))",
+          "legendFormat": "{{result}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "min": 0,
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 90,
+            "lineWidth": 0,
+            "barWidthFactor": 0.6,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            },
+            "axisSoftMax": 3,
+            "showPoints": "never"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "ok"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Finished"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#338ced"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "empty"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "No words heard"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#8e96a3"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "error"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Failed"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#eb6263"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 19,
+        "w": 12,
+        "h": 7
+      }
+    }
+  ],
+  "description": "How fast the voice agent answers, how quickly it stops when interrupted, and how its turns end.",
+  "links": [
+    {
+      "title": "Open the agent",
+      "type": "link",
+      "icon": "external link",
+      "url": "http://localhost:8000",
+      "targetBlank": true
     }
   ]
 }
