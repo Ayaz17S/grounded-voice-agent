@@ -28,3 +28,10 @@
 - **Metric:** 3 of 3 scenarios passed (normal, correction, side-talk), checked against the database. First sound: 2.58s, 2.72s and 3.91s. It stopped 222 ms after I started interrupting. This is one run of each.
 - **Bugs:** both were in the tester. It checked that the expected bookings existed but ignored extra ones, so side-talk could never fail on a wrong booking. The table was also emptied only once, so one test's bookings leaked into the next.
 - **Takeaway:** test the tester. Each test needs a clean start, and it must be able to fail.
+
+## Stage 6: Docker, Redis and Kafka
+
+- **Metric:** all four programs (app, analytics, Redis, Kafka) start with one command. First sound was 4.21s in Docker, from one booking turn.
+- **Bugs:** the app looked for Redis at `localhost`, which inside a container means the container itself. The analytics reader had no group name, so Kafka kept no bookmark and it read every old event again after a restart.
+- **Takeaway:** containers find each other by name, and a reader needs a name to keep its place.
+- **Not tested yet:** whether the conversation survives a page reload and an app restart.
