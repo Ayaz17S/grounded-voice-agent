@@ -14,6 +14,7 @@ async def main() -> None:
         TOPIC,
         bootstrap_servers=os.environ["KAFKA_SERVERS"],
         auto_offset_reset="earliest",  # with no bookmark, begin at the oldest event
+        group_id = "analytics"
     )
     await consumer.start()
     print("Waiting for events...")
