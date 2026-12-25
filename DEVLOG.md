@@ -35,3 +35,10 @@
 - **Bugs:** the app looked for Redis at `localhost`, which inside a container means the container itself. The analytics reader had no group name, so Kafka kept no bookmark and it read every old event again after a restart.
 - **Takeaway:** containers find each other by name, and a reader needs a name to keep its place.
 - **Not tested yet:** whether the conversation survives a page reload and an app restart.
+
+## Stage 7: Prometheus and Grafana
+
+- **Metric:** in one run of 7 turns, first sound was 3.2 to 6.3s, with a median of 3.6s. Six interruptions stopped in 164 to 169 ms.
+- **Bugs:** the stop time was sent in milliseconds to a histogram that expects seconds, so the dashboard was stuck at 2.00 s. The "was interrupted" flag was never turned off, so every turn after the first interruption was counted as "after an interruption".
+- **Takeaway:** a dashboard can be wrong without any error. Check it against numbers you wrote down yourself.
+- **Not tested on its own yet:** the flag fix, because every run had several interruptions.

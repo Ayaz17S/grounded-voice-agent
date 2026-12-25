@@ -135,7 +135,7 @@ async def handle_browser_event(session: Session, event: dict) -> None:
         if heard:
             await session.remember({"role": "assistant", "content": heard})
         events.publish("turn.interrupted", session.id, stop_ms=stop_ms)
-        metrics.STOP.observe(stop_ms)
+        metrics.STOP.observe(stop_ms*0.001)
         log.info("INTERRUPTED after %d ms, heard %r", stop_ms, heard)
         await session.ws.send_json({"type": "interrupted", "heard": heard, "stop_ms": stop_ms})
         if session.state == State.INTERRUPTED:
@@ -160,6 +160,7 @@ async def run_turn(session: Session) -> None:
     ws = session.ws
     session.sent = []
     kind = "after_interruption" if session.was_interrupted else "undisturbed"
+    session.was_interrupted = False
     events.publish("turn.started", session.id)
     audio = np.concatenate(session.pending)
     t0 = time.perf_counter()
