@@ -22,3 +22,9 @@
 - **Metric:** 4 of 4 task tests passed (book, refuse a double booking, cancel, ask for missing details), checked against the database.
 - **Bugs:** a timeout cancelled the booking job, so the agent went silent. Cancelling never called `commit()`, so the agent said "cancelled" while the booking was still active.
 - **Takeaway:** don't trust what the agent says, or even an "ok" from your own code. Check the database.
+
+## Stage 5: Testing the agent automatically
+
+- **Metric:** 3 of 3 scenarios passed (normal, correction, side-talk), checked against the database. First sound: 2.58s, 2.72s and 3.91s. It stopped 222 ms after I started interrupting. This is one run of each.
+- **Bugs:** both were in the tester. It checked that the expected bookings existed but ignored extra ones, so side-talk could never fail on a wrong booking. The table was also emptied only once, so one test's bookings leaked into the next.
+- **Takeaway:** test the tester. Each test needs a clean start, and it must be able to fail.
