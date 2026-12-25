@@ -214,7 +214,7 @@ def active_bookings() -> list[tuple[str, str]]:
 
 
 def matches(found: list[tuple[str, str]], expected: list[tuple[str, str]]) -> bool:
-    return all(booking in found for booking in expected)
+    return found == expected
 
 
 # ---------- running the scenarios ----------
@@ -267,9 +267,10 @@ def report(result: Result, scenario: Scenario) -> None:
 
 async def run_all(names: list[str], runs: int) -> list[Result]:
     results = []
-    clear_bookings()
+    
     for run in range(1, runs + 1):
         for name in names:
+            clear_bookings()
             print(f"[{name}] run {run} of {runs}")
             result = await run_scenario(name, SCENARIOS[name])
             report(result, SCENARIOS[name])
