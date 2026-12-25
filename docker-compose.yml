@@ -5,7 +5,7 @@ services:
       - "127.0.0.1:8000:8000"
     env_file: .env
     environment:
-      REDIS_URL: redis://localhost:6379
+      REDIS_URL: redis://redis:6379
       KAFKA_SERVERS: kafka:9092
       BOOKINGS_DB: /data/bookings.db
     volumes:
