@@ -1,10 +1,12 @@
 """The restaurant's booking book. This is the truth, whatever the agent says."""
+import os
 import sqlite3
 from contextlib import closing
 from datetime import date, datetime
 from pathlib import Path
 
-DB_PATH = Path(__file__).parent.parent / "bookings.db"
+# The tester sets BOOKINGS_DB, so it never touches your real bookings.
+DB_PATH = Path(os.getenv("BOOKINGS_DB", Path(__file__).parent.parent / "bookings.db"))
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS bookings (

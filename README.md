@@ -3,7 +3,7 @@
 A real-time voice agent built in stages, from a simple talking loop to a
 measured, interruptible agent that completes real tasks.
 
-**Current stage: 4 - real bookings, saved in SQLite**
+**Current stage: 5 - automatic tests that check the database**
 
 ## Run (Windows PowerShell, 64-bit Python 3.12 or 3.13)
 
@@ -27,6 +27,16 @@ TTS_VOICE=en-US-AriaNeural
 ```
 
 Open http://localhost:8000 in Chrome or Edge.
+
+## Test it
+
+```powershell
+.\.venv\Scripts\python.exe eval.py              # every scenario once
+.\.venv\Scripts\python.exe eval.py side_talk    # one scenario
+.\.venv\Scripts\python.exe eval.py --runs 3     # every scenario three times
+```
+
+The tester starts its own server and uses its own database.
 
 ## Ideas used
 

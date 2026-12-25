@@ -1,0 +1,337 @@
+"""Stage 5: a robot tester. It talks to the real server, then checks the database."""
+import argparse
+import asyncio
+import io
+import json
+import os
+import subprocess
+import sys
+import time
+import urllib.request
+import wave
+from collections import deque
+from dataclasses import dataclass, field
+from datetime import date, timedelta
+from pathlib import Path
+
+import edge_tts
+import numpy as np
+from faster_whisper.audio import decode_audio
+from websockets.asyncio.client import connect
+
+ROOT = Path(__file__).parent
+os.environ["BOOKINGS_DB"] = str(ROOT / "eval.db")  # must be set before importing db
+
+from app import db  # noqa: E402
+
+PORT = 8001
+SCENARIO_DIR = ROOT / "scenarios"
+SAMPLE_RATE = 16_000
+FRAME_SAMPLES = 512
+FRAME_S = FRAME_SAMPLES / SAMPLE_RATE  # 0.032 seconds
+SILENCE = bytes(FRAME_SAMPLES * 2)
+TIMEOUT_S = 60
+TOMORROW = (date.today() + timedelta(days=1)).isoformat()
+
+
+@dataclass
+class Scenario:
+    first: str  # what the user says
+    expected: list[tuple[str, str]]  # active bookings we want at the end: (day, time)
+    interruption: str | None = None  # said half a second after the agent starts speaking
+
+
+SCENARIOS = {
+    "normal": Scenario(
+        first="Book a table for John tomorrow at 7 pm.",
+        expected=[(TOMORROW, "19:00")],
+    ),
+    "correction": Scenario(
+        first="Book a table for John tomorrow at 7 pm.",
+        interruption="Actually, make it 8 pm instead.",
+        expected=[(TOMORROW, "20:00")],
+    ),
+    "side_talk": Scenario(
+        first="Mum, what time is dinner?",
+        expected=[],
+    ),
+}
+
+
+@dataclass
+class Result:
+    name: str
+    passed: bool
+    found: list[tuple[str, str]]
+    first_sound_s: list[float] = field(default_factory=list)
+    stop_ms: int | None = None
+    error: str = ""
+
+
+# ---------- recorded speech ----------
+
+async def load_speech(text: str) -> list[bytes]:
+    """Return the phrase as microphone frames. Records it first if there is no WAV yet."""
+    file_name = "".join(c if c.isalnum() else "_" for c in text.lower()).strip("_") + ".wav"
+    path = SCENARIO_DIR / file_name
+    if not path.exists():
+        SCENARIO_DIR.mkdir(exist_ok=True)
+        await record_with_tts(text, path)
+    samples = decode_audio(str(path), sampling_rate=SAMPLE_RATE)
+    loud = np.flatnonzero(np.abs(samples) > 0.01)
+    samples = samples[loud[0] : loud[-1] + 1]  # cut the silence at both ends
+    pcm = (samples * 32767).astype("<i2").tobytes()
+    size = FRAME_SAMPLES * 2
+    return [pcm[i : i + size].ljust(size, b"\0") for i in range(0, len(pcm), size)]
+
+
+async def record_with_tts(text: str, path: Path) -> None:
+    mp3 = bytearray()
+    async for chunk in edge_tts.Communicate(text, "en-US-GuyNeural").stream():
+        if chunk["type"] == "audio":
+            mp3.extend(chunk["data"])
+    samples = decode_audio(io.BytesIO(mp3), sampling_rate=SAMPLE_RATE)
+    with wave.open(str(path), "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(SAMPLE_RATE)
+        wav.writeframes((samples * 32767).astype("<i2").tobytes())
+
+
+# ---------- a pretend browser ----------
+
+class FakeBrowser:
+    """Does what index.html does, but with recorded speech and no speakers."""
+
+    def __init__(self, ws) -> None:
+        self.ws = ws
+        self.to_say: deque[bytes] = deque()
+        self.clips: asyncio.Queue[bytes] = asyncio.Queue()
+        self.clips_played = 0
+        self.clip_started = 0.0
+        self.clip_seconds = 0.0
+        self.turn_done = False
+        self.said_everything = asyncio.Event()
+        self.heard_sound = asyncio.Event()
+        self.finished = asyncio.Event()
+        self.speech_started = 0.0
+        self.speech_ended = 0.0
+        self.first_sound_s: list[float] = []
+        self.stop_ms: int | None = None
+        self.error = ""
+        self.player: asyncio.Task | None = None
+
+    async def say(self, frames: list[bytes]) -> None:
+        self.said_everything.clear()
+        self.heard_sound.clear()
+        self.finished.clear()
+        self.speech_started = time.perf_counter()
+        self.to_say.extend(frames)
+        await self.said_everything.wait()
+
+    async def microphone(self) -> None:
+        """Send one frame every 32 ms, like a real mic. Silence when there's nothing to say."""
+        next_frame = time.perf_counter()
+        while True:
+            if self.to_say:
+                await self.ws.send(self.to_say.popleft())
+                if not self.to_say:
+                    self.speech_ended = time.perf_counter()
+                    self.said_everything.set()
+            else:
+                await self.ws.send(SILENCE)
+            next_frame += FRAME_S
+            await asyncio.sleep(max(0, next_frame - time.perf_counter()))
+
+    async def listen(self) -> None:
+        self.player = asyncio.create_task(self.play_clips())
+        async for message in self.ws:
+            if isinstance(message, bytes):
+                if not self.heard_sound.is_set():
+                    self.first_sound_s.append(time.perf_counter() - self.speech_ended)
+                    self.heard_sound.set()
+                self.clips.put_nowait(message)
+                continue
+            event = json.loads(message)
+            if event["type"] == "speech_end":
+                self.clips_played = 0
+                self.turn_done = False
+            elif event["type"] == "transcript":
+                print(f"    you said : {event['text']}")
+            elif event["type"] == "tool":
+                print(f"    tool     : {event['text']}")
+            elif event["type"] == "flush":
+                await self.flush()
+            elif event["type"] in ("done", "empty"):
+                self.turn_done = True
+                await self.finish_if_quiet()
+            elif event["type"] == "error":
+                self.error = event["message"]
+                self.heard_sound.set()
+                self.finished.set()
+
+    async def play_clips(self) -> None:
+        """Pretend to play each clip by waiting as long as it lasts."""
+        while True:
+            clip = await self.clips.get()
+            self.clip_seconds = len(decode_audio(io.BytesIO(clip))) / SAMPLE_RATE
+            self.clip_started = time.perf_counter()
+            await asyncio.sleep(self.clip_seconds)
+            self.clip_seconds = 0.0
+            self.clips_played += 1
+            await self.finish_if_quiet()
+
+    async def finish_if_quiet(self) -> None:
+        if self.turn_done and self.clips.empty() and not self.clip_seconds:
+            self.turn_done = False
+            await self.ws.send(json.dumps({"type": "playback_done"}))
+            self.finished.set()
+
+    async def flush(self) -> None:
+        self.stop_ms = round((time.perf_counter() - self.speech_started) * 1000)
+        self.player.cancel()
+        fraction = 0.0
+        if self.clip_seconds:
+            fraction = min(1.0, (time.perf_counter() - self.clip_started) / self.clip_seconds)
+        self.clip_seconds = 0.0
+        self.clips = asyncio.Queue()
+        self.player = asyncio.create_task(self.play_clips())
+        await self.ws.send(
+            json.dumps({"type": "flushed", "clips": self.clips_played, "fraction": fraction})
+        )
+
+
+# ---------- the database check ----------
+
+def clear_bookings() -> None:
+    with db.connect() as conn:
+        conn.execute("DELETE FROM bookings")
+        conn.commit()
+
+
+def active_bookings() -> list[tuple[str, str]]:
+    return sorted((row["day"], row["time"]) for row in db.list_bookings() if row["status"] == "confirmed")
+
+
+def matches(found: list[tuple[str, str]], expected: list[tuple[str, str]]) -> bool:
+    return all(booking in found for booking in expected)
+
+
+# ---------- running the scenarios ----------
+
+async def run_scenario(name: str, scenario: Scenario) -> Result:
+    first = await load_speech(scenario.first)
+    interruption = await load_speech(scenario.interruption) if scenario.interruption else None
+
+    async with connect(f"ws://127.0.0.1:{PORT}/ws", max_size=None, proxy=None) as ws:
+        browser = FakeBrowser(ws)
+        tasks = [asyncio.create_task(browser.microphone()), asyncio.create_task(browser.listen())]
+        try:
+            async with asyncio.timeout(TIMEOUT_S):
+                await asyncio.sleep(0.5)
+                await browser.say(first)
+                if interruption:
+                    await browser.heard_sound.wait()
+                    await asyncio.sleep(0.5)
+                    if not browser.error:
+                        await browser.say(interruption)
+                await browser.finished.wait()
+        except TimeoutError:
+            browser.error = f"no finished reply within {TIMEOUT_S} seconds"
+        finally:
+            for task in [*tasks, browser.player]:
+                if task:
+                    task.cancel()
+
+    found = active_bookings()
+    return Result(
+        name=name,
+        passed=not browser.error and matches(found, scenario.expected),
+        found=found,
+        first_sound_s=browser.first_sound_s,
+        stop_ms=browser.stop_ms,
+        error=browser.error,
+    )
+
+
+def report(result: Result, scenario: Scenario) -> None:
+    print(f"    first sound after : {', '.join(f'{s:.2f}s' for s in result.first_sound_s) or '-'}")
+    if result.stop_ms is not None:
+        print(f"    stopped after     : {result.stop_ms} ms")
+    print(f"    database expected : {scenario.expected or 'no bookings'}")
+    print(f"    database found    : {result.found or 'no bookings'}")
+    if result.error:
+        print(f"    error             : {result.error}")
+    print(f"    {'PASS' if result.passed else 'FAIL'}\n")
+
+
+async def run_all(names: list[str], runs: int) -> list[Result]:
+    results = []
+    clear_bookings()
+    for run in range(1, runs + 1):
+        for name in names:
+            print(f"[{name}] run {run} of {runs}")
+            result = await run_scenario(name, SCENARIOS[name])
+            report(result, SCENARIOS[name])
+            results.append(result)
+    return results
+
+
+def print_summary(results: list[Result]) -> None:
+    print("SUMMARY")
+    print(f"  {'scenario':<12}{'passed':<9}{'first sound':<14}{'stopped after'}")
+    for name in dict.fromkeys(result.name for result in results):
+        group = [result for result in results if result.name == name]
+        passed = f"{sum(result.passed for result in group)}/{len(group)}"
+        sounds = [result.first_sound_s[0] for result in group if result.first_sound_s]
+        stops = [result.stop_ms for result in group if result.stop_ms is not None]
+        sound = f"{sum(sounds) / len(sounds):.2f}s" if sounds else "-"
+        stop = f"{sum(stops) / len(stops):.0f} ms" if stops else "-"
+        print(f"  {name:<12}{passed:<9}{sound:<14}{stop}")
+
+
+# ---------- the test server ----------
+
+def start_server(log_file) -> subprocess.Popen:
+    """Start a second copy of the app on its own port, using the test database."""
+    command = [sys.executable, "-m", "uvicorn", "app.main:app", "--port", str(PORT), "--no-access-log"]
+    return subprocess.Popen(command, cwd=ROOT, stdout=log_file, stderr=subprocess.STDOUT)
+
+
+def wait_until_ready(server: subprocess.Popen) -> None:
+    for _ in range(120):
+        if server.poll() is not None:
+            sys.exit("The test server stopped. Look in eval_server.log for the reason.")
+        try:
+            urllib.request.urlopen(f"http://127.0.0.1:{PORT}/ping", timeout=1)
+            return
+        except OSError:
+            time.sleep(0.5)
+    sys.exit("The test server took too long to start. Look in eval_server.log.")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Test the voice agent against the database.")
+    parser.add_argument("names", nargs="*", metavar="scenario", help=f"any of: {', '.join(SCENARIOS)}")
+    parser.add_argument("--runs", type=int, default=1, help="how many times to run each scenario")
+    args = parser.parse_args()
+    names = args.names or list(SCENARIOS)
+    for name in names:
+        if name not in SCENARIOS:
+            parser.error(f"unknown scenario {name!r}, choose from: {', '.join(SCENARIOS)}")
+
+    with open(ROOT / "eval_server.log", "w", encoding="utf-8") as log_file:
+        server = start_server(log_file)
+        try:
+            print("Starting the test server...")
+            wait_until_ready(server)
+            results = asyncio.run(run_all(names, args.runs))
+        finally:
+            server.terminate()
+            server.wait()
+    print_summary(results)
+    sys.exit(0 if all(result.passed for result in results) else 1)
+
+
+if __name__ == "__main__":
+    main()
