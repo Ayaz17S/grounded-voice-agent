@@ -5,3 +5,5 @@ av==18.1.1
 edge-tts==7.4.2
 openai==3.76.1
 python-dotenv==1.2.4
+redis==8.2.1
+aiokafka==0.15.0

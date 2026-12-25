@@ -3,7 +3,7 @@
 A real-time voice agent built in stages, from a simple talking loop to a
 measured, interruptible agent that completes real tasks.
 
-**Current stage: 5 - automatic tests that check the database**
+**Current stage: 6 - Docker, Redis and Kafka**
 
 ## Run (Windows PowerShell, 64-bit Python 3.12 or 3.13)
 
@@ -27,6 +27,17 @@ TTS_VOICE=en-US-AriaNeural
 ```
 
 Open http://localhost:8000 in Chrome or Edge.
+
+## Run everything in Docker
+
+With Docker Desktop running and the `.env` file from above in place:
+
+```powershell
+docker compose up --build
+```
+
+This starts the app, Redis (conversations), Kafka (events) and a small
+analytics program that reads the events. Open http://localhost:8000.
 
 ## Test it
 
