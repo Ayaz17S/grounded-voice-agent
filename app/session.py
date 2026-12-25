@@ -27,6 +27,7 @@ class Session:
     turn: asyncio.Task | None = None
     tool: asyncio.Task | None = None  # the booking job in progress, if any
     interrupted_at: float = 0.0
+    was_interrupted: bool = False  # did the user cut off the last reply?
 
     async def set_state(self, state: State) -> None:
         self.state = state

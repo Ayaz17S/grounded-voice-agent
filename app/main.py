@@ -1,4 +1,4 @@
-"""Stage 6: conversations live in Redis, and events go to Kafka."""
+"""Stage 7: Prometheus collects numbers about every turn."""
 import asyncio
 import json
 import logging
@@ -10,11 +10,12 @@ from pathlib import Path
 
 import numpy as np
 from dotenv import load_dotenv
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Response, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
-from app import db, llm, stt, tools, tts
+from app import db, llm, metrics, stt, tools, tts
 from app.clauses import split_clauses
 from app.events import events
 from app.session import Session, State, heard_text
@@ -68,6 +69,11 @@ async def bookings() -> list[dict]:
     return await asyncio.to_thread(db.list_bookings)
 
 
+@app.get("/metrics")
+async def metrics_page() -> Response:
+    return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
+
+
 @app.websocket("/ws")
 async def voice_socket(ws: WebSocket, session_id: str | None = None) -> None:
     await ws.accept()
@@ -109,6 +115,7 @@ async def voice_socket(ws: WebSocket, session_id: str | None = None) -> None:
 
 async def interrupt(session: Session) -> None:
     session.interrupted_at = time.perf_counter()
+    session.was_interrupted = True
     session.turn.cancel()
     await asyncio.wait([session.turn])
     await session.set_state(State.INTERRUPTED)
@@ -128,6 +135,7 @@ async def handle_browser_event(session: Session, event: dict) -> None:
         if heard:
             await session.remember({"role": "assistant", "content": heard})
         events.publish("turn.interrupted", session.id, stop_ms=stop_ms)
+        metrics.STOP.observe(stop_ms)
         log.info("INTERRUPTED after %d ms, heard %r", stop_ms, heard)
         await session.ws.send_json({"type": "interrupted", "heard": heard, "stop_ms": stop_ms})
         if session.state == State.INTERRUPTED:
@@ -143,6 +151,7 @@ async def run_turn_safely(session: Session) -> None:
         if isinstance(exc, WebSocketDisconnect):
             return
         log.error("Turn failed", exc_info=exc)
+        metrics.TURNS.labels("error").inc()
         session.pending.clear()
         await session.ws.send_json({"type": "error", "message": f"{type(exc).__name__}: {exc}"})
 
@@ -150,6 +159,7 @@ async def run_turn_safely(session: Session) -> None:
 async def run_turn(session: Session) -> None:
     ws = session.ws
     session.sent = []
+    kind = "after_interruption" if session.was_interrupted else "undisturbed"
     events.publish("turn.started", session.id)
     audio = np.concatenate(session.pending)
     t0 = time.perf_counter()
@@ -157,6 +167,7 @@ async def run_turn(session: Session) -> None:
     t1 = time.perf_counter()
     session.pending.clear()
     if not text:
+        metrics.TURNS.labels("empty").inc()
         await ws.send_json({"type": "empty"})
         return
     await ws.send_json({"type": "transcript", "text": text})
@@ -207,7 +218,18 @@ async def run_turn(session: Session) -> None:
         timings["ttfa"] = round(PAUSE_MS / 1000 + marks["first_audio"] - t0, 3)
     log.info("LATENCY %s", timings)
     events.publish("latency.recorded", session.id, **timings)
+    record_metrics(kind, timings, whole_turn=time.perf_counter() - t0)
     await ws.send_json({"type": "done", "timings": timings})
+
+
+def record_metrics(kind: str, timings: dict[str, float], whole_turn: float) -> None:
+    metrics.TURNS.labels("ok").inc()
+    metrics.STEP.labels("whole_turn").observe(whole_turn)
+    metrics.STEP.labels("listen").observe(timings["stt"])
+    if "ttfa" in timings:
+        metrics.STEP.labels("think").observe(timings["llm"])
+        metrics.STEP.labels("speak").observe(timings["tts"])
+        metrics.FIRST_SOUND.labels(kind).observe(timings["ttfa"])
 
 
 async def use_tool(session: Session, call: llm.ToolCall, say_filler: Callable[[], None]) -> None:
@@ -229,6 +251,7 @@ async def run_and_remember(session: Session, call: llm.ToolCall) -> None:
     result = await tools.run(call.name, call.arguments)
     seconds = round(time.perf_counter() - started, 3)
     events.publish("tool.executed", session.id, tool=call.name, ok=result["ok"], seconds=seconds)
+    metrics.STEP.labels("tool").observe(seconds)
     log.info("TOOL RESULT %s", result)
     function = {"name": call.name, "arguments": call.arguments}
     await session.remember(

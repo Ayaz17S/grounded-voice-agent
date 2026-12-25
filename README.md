@@ -3,7 +3,7 @@
 A real-time voice agent built in stages, from a simple talking loop to a
 measured, interruptible agent that completes real tasks.
 
-**Current stage: 6 - Docker, Redis and Kafka**
+**Current stage: 7 - Prometheus and Grafana**
 
 ## Run (Windows PowerShell, 64-bit Python 3.12 or 3.13)
 
@@ -38,6 +38,11 @@ docker compose up --build
 
 This starts the app, Redis (conversations), Kafka (events) and a small
 analytics program that reads the events. Open http://localhost:8000.
+
+Prometheus collects numbers from the app every 5 seconds, and Grafana draws them:
+
+- Dashboard: http://localhost:3000
+- Prometheus: http://localhost:9090
 
 ## Test it
 

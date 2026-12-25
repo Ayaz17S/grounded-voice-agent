@@ -7,3 +7,4 @@ openai==3.76.1
 python-dotenv==1.2.4
 redis==8.2.1
 aiokafka==0.15.0
+prometheus-client==0.27.0
