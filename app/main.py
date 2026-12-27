@@ -1,4 +1,4 @@
-"""Stage 7: Prometheus collects numbers about every turn."""
+"""The server: one WebSocket per conversation, from microphone to spoken reply."""
 import asyncio
 import json
 import logging
@@ -40,12 +40,14 @@ async def lifespan(_app: FastAPI):
     stt.load_model()
     llm.create_client()
     db.create_tables()
+    tts.open_connector()
     try:
         await tts.prepare_filler()
     except Exception as exc:
         log.warning("No filler phrase, the voice service failed: %s", exc)
     log.info("Ready: http://localhost:8000")
     yield
+    await tts.close_connector()
     await events.stop()
     await store.close()
 
@@ -97,9 +99,18 @@ async def voice_socket(ws: WebSocket, session_id: str | None = None) -> None:
                 continue
             event = detector.process(frame)
             if event == "start":
+                session.early_text = None
+                session.warm_up = asyncio.gather(llm.warm_up(), tts.warm_up())
                 if session.state in (State.THINKING, State.SPEAKING):
                     await interrupt(session)
                 await ws.send_json({"type": "speech_start"})
+            elif event == "pause":
+                # Don't waste the rest of the pause: turn the speech into text now.
+                # If the user goes on talking, this text is thrown away.
+                audio = np.concatenate([*session.pending, detector.utterance()])
+                session.early_text = asyncio.create_task(stt.transcribe(audio))
+            elif event == "resume":
+                session.early_text = None
             elif event == "end":
                 session.pending.append(detector.utterance())
                 await ws.send_json({"type": "speech_end", "pause_ms": PAUSE_MS})
@@ -126,12 +137,13 @@ async def handle_browser_event(session: Session, event: dict) -> None:
     if event["type"] == "playback_done":
         if session.state in (State.THINKING, State.SPEAKING):
             if session.sent:
-                await session.remember({"role": "assistant", "content": " ".join(session.sent)})
+                reply = " ".join(clip.text for clip in session.sent)
+                await session.remember({"role": "assistant", "content": reply})
             await session.set_state(State.LISTENING)
 
     elif event["type"] == "flushed":
         stop_ms = START_MS + round((time.perf_counter() - session.interrupted_at) * 1000)
-        heard = heard_text(session.sent, event["clips"], event["fraction"])
+        heard = heard_text(session.sent, event["seconds"])
         if heard:
             await session.remember({"role": "assistant", "content": heard})
         events.publish("turn.interrupted", session.id, stop_ms=stop_ms)
@@ -163,8 +175,9 @@ async def run_turn(session: Session) -> None:
     session.was_interrupted = False
     events.publish("turn.started", session.id)
     audio = np.concatenate(session.pending)
+    early_text, session.early_text = session.early_text, None
     t0 = time.perf_counter()
-    text = await stt.transcribe(audio)
+    text = await (early_text or stt.transcribe(audio))
     t1 = time.perf_counter()
     session.pending.clear()
     if not text:
@@ -179,11 +192,11 @@ async def run_turn(session: Session) -> None:
     log.info("MEMORY SENT TO LLM %s", session.history)
     reply_parts: list[str] = []
     marks: dict[str, float] = {}
-    jobs: asyncio.Queue[tuple[str, asyncio.Task[bytes]] | None] = asyncio.Queue()
+    jobs: asyncio.Queue[tts.Clip | None] = asyncio.Queue()
 
     def say_filler() -> None:
         marks.setdefault("first_clause", time.perf_counter())
-        jobs.put_nowait((tts.FILLER, asyncio.create_task(tts.filler())))
+        jobs.put_nowait(tts.filler())
 
     async def tokens() -> AsyncIterator[str]:
         for _ in range(MAX_TOOL_ROUNDS):
@@ -205,7 +218,9 @@ async def run_turn(session: Session) -> None:
         group.create_task(send_in_order(session, jobs, marks))
         async for clause in split_clauses(tokens()):
             marks.setdefault("first_clause", time.perf_counter())
-            jobs.put_nowait((clause, group.create_task(tts.synthesize(clause))))
+            clip = tts.Clip(clause)
+            group.create_task(clip.record())
+            jobs.put_nowait(clip)
         jobs.put_nowait(None)
 
     reply = "".join(reply_parts).strip()
@@ -262,13 +277,11 @@ async def run_and_remember(session: Session, call: llm.ToolCall) -> None:
 
 
 async def send_in_order(session: Session, jobs: asyncio.Queue, marks: dict[str, float]) -> None:
-    while (job := await jobs.get()) is not None:
-        clause, task = job
-        audio = await task
-        if not audio:
-            continue
-        if "first_audio" not in marks:
-            marks["first_audio"] = time.perf_counter()
-            await session.set_state(State.SPEAKING)
-        session.sent.append(clause)
-        await session.ws.send_bytes(audio)
+    while (clip := await jobs.get()) is not None:
+        async for piece in clip.pieces():
+            if "first_audio" not in marks:
+                marks["first_audio"] = time.perf_counter()
+                await session.set_state(State.SPEAKING)
+            if clip not in session.sent:
+                session.sent.append(clip)
+            await session.ws.send_bytes(piece)

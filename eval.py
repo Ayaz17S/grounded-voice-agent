@@ -23,6 +23,7 @@ ROOT = Path(__file__).parent
 os.environ["BOOKINGS_DB"] = str(ROOT / "eval.db")  # must be set before importing db
 
 from app import db  # noqa: E402
+from app.tts import BYTES_PER_SECOND  # noqa: E402
 
 PORT = 8001
 SCENARIO_DIR = ROOT / "scenarios"
@@ -106,11 +107,8 @@ class FakeBrowser:
     def __init__(self, ws) -> None:
         self.ws = ws
         self.to_say: deque[bytes] = deque()
-        self.clips: asyncio.Queue[bytes] = asyncio.Queue()
-        self.clips_played = 0
-        self.clip_started = 0.0
-        self.clip_seconds = 0.0
-        self.turn_done = False
+        self.pieces: list[tuple[float, float]] = []  # when each piece of sound starts and ends
+        self.quiet: asyncio.Task | None = None  # waits for the sound to end
         self.said_everything = asyncio.Event()
         self.heard_sound = asyncio.Event()
         self.finished = asyncio.Event()
@@ -119,7 +117,6 @@ class FakeBrowser:
         self.first_sound_s: list[float] = []
         self.stop_ms: int | None = None
         self.error = ""
-        self.player: asyncio.Task | None = None
 
     async def say(self, frames: list[bytes]) -> None:
         self.said_everything.clear()
@@ -144,18 +141,17 @@ class FakeBrowser:
             await asyncio.sleep(max(0, next_frame - time.perf_counter()))
 
     async def listen(self) -> None:
-        self.player = asyncio.create_task(self.play_clips())
         async for message in self.ws:
             if isinstance(message, bytes):
                 if not self.heard_sound.is_set():
                     self.first_sound_s.append(time.perf_counter() - self.speech_ended)
                     self.heard_sound.set()
-                self.clips.put_nowait(message)
+                start = max(time.perf_counter(), self.sound_ends())
+                self.pieces.append((start, start + len(message) / BYTES_PER_SECOND))
                 continue
             event = json.loads(message)
             if event["type"] == "speech_end":
-                self.clips_played = 0
-                self.turn_done = False
+                self.pieces.clear()
             elif event["type"] == "transcript":
                 print(f"    you said : {event['text']}")
             elif event["type"] == "tool":
@@ -163,42 +159,29 @@ class FakeBrowser:
             elif event["type"] == "flush":
                 await self.flush()
             elif event["type"] in ("done", "empty"):
-                self.turn_done = True
-                await self.finish_if_quiet()
+                self.quiet = asyncio.create_task(self.wait_until_quiet())
             elif event["type"] == "error":
                 self.error = event["message"]
                 self.heard_sound.set()
                 self.finished.set()
 
-    async def play_clips(self) -> None:
-        """Pretend to play each clip by waiting as long as it lasts."""
-        while True:
-            clip = await self.clips.get()
-            self.clip_seconds = len(decode_audio(io.BytesIO(clip))) / SAMPLE_RATE
-            self.clip_started = time.perf_counter()
-            await asyncio.sleep(self.clip_seconds)
-            self.clip_seconds = 0.0
-            self.clips_played += 1
-            await self.finish_if_quiet()
+    def sound_ends(self) -> float:
+        return self.pieces[-1][1] if self.pieces else 0.0
 
-    async def finish_if_quiet(self) -> None:
-        if self.turn_done and self.clips.empty() and not self.clip_seconds:
-            self.turn_done = False
-            await self.ws.send(json.dumps({"type": "playback_done"}))
-            self.finished.set()
+    async def wait_until_quiet(self) -> None:
+        """Pretend to listen until the last piece of sound has played."""
+        await asyncio.sleep(max(0, self.sound_ends() - time.perf_counter()))
+        await self.ws.send(json.dumps({"type": "playback_done"}))
+        self.finished.set()
 
     async def flush(self) -> None:
-        self.stop_ms = round((time.perf_counter() - self.speech_started) * 1000)
-        self.player.cancel()
-        fraction = 0.0
-        if self.clip_seconds:
-            fraction = min(1.0, (time.perf_counter() - self.clip_started) / self.clip_seconds)
-        self.clip_seconds = 0.0
-        self.clips = asyncio.Queue()
-        self.player = asyncio.create_task(self.play_clips())
-        await self.ws.send(
-            json.dumps({"type": "flushed", "clips": self.clips_played, "fraction": fraction})
-        )
+        now = time.perf_counter()
+        self.stop_ms = round((now - self.speech_started) * 1000)
+        if self.quiet:
+            self.quiet.cancel()
+        seconds = sum(max(0, min(now, end) - start) for start, end in self.pieces)
+        self.pieces.clear()
+        await self.ws.send(json.dumps({"type": "flushed", "seconds": seconds}))
 
 
 # ---------- the database check ----------
@@ -239,7 +222,7 @@ async def run_scenario(name: str, scenario: Scenario) -> Result:
         except TimeoutError:
             browser.error = f"no finished reply within {TIMEOUT_S} seconds"
         finally:
-            for task in [*tasks, browser.player]:
+            for task in [*tasks, browser.quiet]:
                 if task:
                     task.cancel()
 

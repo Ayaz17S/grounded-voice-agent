@@ -42,3 +42,15 @@
 - **Bugs:** the stop time was sent in milliseconds to a histogram that expects seconds, so the dashboard was stuck at 2.00 s. The "was interrupted" flag was never turned off, so every turn after the first interruption was counted as "after an interruption".
 - **Takeaway:** a dashboard can be wrong without any error. Check it against numbers you wrote down yourself.
 - **Not tested on its own yet:** the flag fix, because every run had several interruptions.
+
+## Speed: a shorter wait before each reply
+
+- **Metric:** in Docker, half of the normal replies now start in under about 2.2s (5 turns). Before, the median was 3.6s (7 turns). Replies after an interruption: about 1.9s (3 turns). It still goes quiet in under 0.2s.
+- **What changed:**
+  - The voice plays in small pieces as they arrive, instead of waiting for the whole phrase.
+  - The server connects to Groq and the voice service while I am still talking.
+  - Whisper starts during the 0.6s pause. If I go on talking, that text is thrown away.
+  - The language model spends less time thinking before it answers.
+- **Bug:** in the first test run, "make it 8 pm instead" booked 8 pm but left the 7 pm booking active. The instructions never said what to do when a booking changes. With that added, the test passed 3 of 3 times.
+- **Takeaway:** a lot of the wait was work that could start earlier. Run the tests after a speed change too, because faster can also mean wrong.
+- **Still open:** Whisper sometimes takes more than 1s (2 of 8 test turns), and I don't know why. It also misheard some words in one live talk. I haven't found out if the mic, the small `base.en` model or the speed changes caused it.

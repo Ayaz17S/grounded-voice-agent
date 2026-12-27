@@ -9,7 +9,7 @@ A voice agent you can talk to in your browser. It takes bookings for a small res
 ## What it does
 
 - **Knows when you are done talking.** There is no button to hold. It waits for 0.6 seconds of silence, then answers.
-- **Stops when you talk over it.** In the last test run it went quiet 164 to 169 ms after the user started speaking.
+- **Stops when you talk over it.** It usually goes quiet in under 0.2 seconds.
 - **Remembers only what you heard.** If you cut it off, the words that never played are left out of its memory.
 - **Does real work.** It makes and cancels bookings in SQLite. The database refuses two bookings for the same day and time.
 - **Remembers you after a page reload.** With Redis running, a conversation is kept for an hour after its last change.
@@ -28,7 +28,9 @@ flowchart LR
     Tools <--> DB[(SQLite)]
 ```
 
-The browser and the server talk over one WebSocket. The reply is spoken phrase by phrase, so the first phrase can play while the rest is still being made.
+The browser and the server talk over one WebSocket. The reply is spoken phrase by phrase, and each phrase is sent in small pieces, so you hear the start while the rest is still being made.
+
+To keep the wait short, some work starts before you finish. The server connects to the language model and the voice service while you are still talking, and Whisper starts on your words during the pause. If you go on talking, that early text is thrown away.
 
 Around that loop, in Docker:
 
@@ -116,9 +118,13 @@ The tester starts its own server and uses its own database, so your bookings are
 
 | What | Result | Measured on |
 | --- | --- | --- |
-| Time from when you stop talking to the first sound | 3.2 to 6.3 s, median 3.6 s | 7 turns in Docker |
-| Time to go quiet when interrupted | 164 to 169 ms | 6 interruptions in Docker |
-| Automatic tests passed | 3 of 3 | One run of each |
+| First sound after you stop talking, before the speed work | Half the turns under 3.6 s | 7 turns in Docker |
+| The same, after the speed work | Half the turns under about 2.2 s, 95% under about 2.5 s | 5 normal turns in Docker |
+| First sound when your turn follows an interruption | Half the turns under about 1.9 s | 3 turns in Docker |
+| Time to go quiet when interrupted | Half the stops under about 175 ms | 3 interruptions in Docker |
+| Automatic tests passed | 8 of 8 | `normal` once, `correction` 3 times, `side_talk` 4 times |
+
+The "about" numbers are read from the dashboard, which estimates them. For a booking, the first sound is a short "One moment, let me check that", so the real answer comes later.
 
 These are small samples from one PC, so read them as a rough guide. [DEVLOG.md](DEVLOG.md) has the numbers and the bugs from every stage.
 

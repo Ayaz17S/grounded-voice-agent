@@ -183,8 +183,11 @@
 <script>
 const $ = (id) => document.getElementById(id);
 let ws, replyLine = null;
-let playQueue = [], playing = false, turnDone = false;
-let current = null, clipsPlayed = 0;   // what is playing now, and how many finished
+const VOICE_RATE = 24000;      // samples per second in the agent's voice
+const HEAD_START_S = 0.05;     // a little slack, so a late piece doesn't cause a crackle
+let speaker = null;            // plays the agent's voice
+let pieces = [];               // this turn's sound, with the time each piece plays
+let turnDone = false;
 let stoppedAt = 0, heardFirstSound = false, worstPing = 0;
 
 function setStatus(text) {
@@ -235,6 +238,7 @@ $("connect").addEventListener("click", async () => {
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
     });
+    speaker = new AudioContext({ sampleRate: VOICE_RATE });
     const context = new AudioContext({ sampleRate: 16000 });
     await context.audioWorklet.addModule("/static/mic-worklet.js");
     const mic = new AudioWorkletNode(context, "mic-processor");
@@ -264,8 +268,7 @@ function openSocket() {
   };
   ws.onmessage = (event) => {
     if (event.data instanceof ArrayBuffer) {
-      playQueue.push(event.data);
-      playNext();
+      playPiece(event.data);
       return;
     }
     const msg = JSON.parse(event.data);
@@ -285,18 +288,16 @@ const handlers = {
     heardFirstSound = false;
     turnDone = false;
     replyLine = null;
-    clipsPlayed = 0;
+    pieces = [];
   },
   flush() {
-    let fraction = 0;
-    if (current) {
-      current.pause();
-      fraction = current.currentTime / current.duration || 0;
-      current = null;
+    const seconds = secondsHeard();
+    for (const piece of pieces) {
+      piece.source.onended = null;
+      piece.source.stop();
     }
-    playQueue = [];
-    playing = false;
-    tellServer({ type: "flushed", clips: clipsPlayed, fraction });
+    pieces = [];
+    tellServer({ type: "flushed", seconds });
   },
   interrupted(msg) {
     const crossedOut = crossOutUnheard(msg.heard);
@@ -328,40 +329,41 @@ const handlers = {
   },
 };
 
-async function playNext() {
-  if (playing || playQueue.length === 0) return;
-  playing = true;
-  const bytes = playQueue.shift();
-  const url = URL.createObjectURL(new Blob([bytes], { type: "audio/mpeg" }));
-  const audio = new Audio(url);
-  current = audio;
-  measureClip(audio, bytes);
-  const finished = () => {
-    URL.revokeObjectURL(url);
-    playing = false;
-    current = null;
-    clipsPlayed += 1;
-    playNext();
+// Sound arrives in small pieces. Each one is booked to start exactly when the
+// one before it ends, so the pieces join without a gap.
+function playPiece(bytes) {
+  const samples = Float32Array.from(new Int16Array(bytes), (sample) => sample / 32768);
+  const buffer = speaker.createBuffer(1, samples.length, VOICE_RATE);
+  buffer.copyToChannel(samples, 0);
+  const source = speaker.createBufferSource();
+  source.buffer = buffer;
+  source.connect(speaker.destination);
+  const start = Math.max(speaker.currentTime + HEAD_START_S, pieces.at(-1)?.end ?? 0);
+  const piece = { source, start, end: start + buffer.duration, levels: levelsOf(samples), done: false };
+  pieces.push(piece);
+  source.onended = () => {
+    piece.done = true;
     finishTurnIfQuiet();
   };
-  audio.onplaying = () => {
-    if (heardFirstSound) return;
+  source.start(start);
+  if (!heardFirstSound) {
     heardFirstSound = true;
-    const seconds = ((performance.now() - stoppedAt) / 1000).toFixed(2);
+    const wait = start - speaker.currentTime + (speaker.outputLatency || 0);
+    const seconds = ((performance.now() - stoppedAt) / 1000 + wait).toFixed(2);
     addLine(`You stopped to first sound: ${seconds}s`, "numbers");
-  };
-  audio.onended = finished;
-  try {
-    await audio.play();
-  } catch (err) {
-    if (err.name === "AbortError") return;   // we paused it on purpose
-    addLine("Playback error: " + err.message, "error");
-    finished();
   }
 }
 
+// The moment, on the speaker's own clock, that is reaching your ears right now.
+function earTime() { return speaker.currentTime - (speaker.outputLatency || 0); }
+
+function secondsHeard() {
+  const now = earTime();
+  return pieces.reduce((sum, piece) => sum + Math.max(0, Math.min(now, piece.end) - piece.start), 0);
+}
+
 function finishTurnIfQuiet() {
-  if (turnDone && !playing && playQueue.length === 0) {
+  if (turnDone && pieces.every((piece) => piece.done)) {
     turnDone = false;
     tellServer({ type: "playback_done" });
   }
@@ -464,17 +466,12 @@ function loudness(samples, fullScale) {
   return Math.min(1, Math.sqrt(sum / samples.length) * 5);
 }
 
-// Measures a copy of the clip for the drawing. The sound that plays is not touched.
-async function measureClip(audio, bytes) {
-  try {
-    const decoder = new OfflineAudioContext(1, 1, 16000);
-    const samples = (await decoder.decodeAudioData(bytes.slice(0))).getChannelData(0);
-    const size = 16000 * TICK_MS / 1000;
-    audio.levels = [];
-    for (let i = 0; i < samples.length; i += size) {
-      audio.levels.push(loudness(samples.subarray(i, i + size), 1));
-    }
-  } catch { /* only the drawing is lost */ }
+// How loud a piece of the agent's voice is, tick by tick, for the drawing.
+function levelsOf(samples) {
+  const size = VOICE_RATE * TICK_MS / 1000;
+  const levels = [];
+  for (let i = 0; i < samples.length; i += size) levels.push(loudness(samples.subarray(i, i + size), 1));
+  return levels;
 }
 
 function drawPlate() {
@@ -516,9 +513,11 @@ function plateLoop(now) {
   if (ws?.readyState === WebSocket.OPEN && now - lastTick >= TICK_MS) {
     // After a hidden tab wakes up, don't try to catch up.
     lastTick = now - lastTick > 1000 ? now : lastTick + TICK_MS;
-    const agentTalks = current && !current.paused;
+    const time = speaker ? earTime() : 0;
+    const playing = pieces.find((piece) => piece.start <= time && time < piece.end);
+    const agentTalks = Boolean(playing);
     const level = agentTalks
-      ? current.levels?.[Math.floor(current.currentTime * 1000 / TICK_MS)] ?? 0
+      ? playing.levels[Math.floor((time - playing.start) * 1000 / TICK_MS)] ?? 0
       : micLevel;
     micLevel = 0;
     if (!calm.matches || level > 0.06) {

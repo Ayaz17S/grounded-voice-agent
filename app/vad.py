@@ -15,6 +15,7 @@ START_FRAMES = 5  # 160 ms of speech opens a turn, or interrupts the agent
 PAUSE_MS = 600  # this much silence closes it
 START_MS = START_FRAMES * FRAME_MS
 PAUSE_FRAMES = PAUSE_MS // FRAME_MS
+EARLY_FRAMES = 7  # after about 220 ms of silence, Whisper gets a head start
 PREROLL_FRAMES = 10  # about 320 ms kept from before the turn opened
 MAX_FRAMES = 30_000 // FRAME_MS  # Whisper works on 30 seconds at a time
 
@@ -38,7 +39,13 @@ class SileroStream:
 
 
 class TurnDetector:
-    """Feed it frames. It says "start", "end" or None after each one."""
+    """Feed it frames. After each one it says None, or one of:
+
+    "start"   you began talking
+    "pause"   you went quiet, but may not be done
+    "resume"  you were not done
+    "end"     you were quiet for PAUSE_MS, so the turn is over
+    """
 
     def __init__(self) -> None:
         self._silero = SileroStream()
@@ -64,14 +71,17 @@ class TurnDetector:
             return "start"
 
         self._frames.append(frame)
+        was_paused = self._silence_run >= EARLY_FRAMES
         self._silence_run = self._silence_run + 1 if probability < STOP_THRESHOLD else 0
         if self._silence_run < PAUSE_FRAMES and len(self._frames) < MAX_FRAMES:
-            return None
+            if self._silence_run == EARLY_FRAMES:
+                return "pause"
+            return "resume" if was_paused and not self._silence_run else None
         self._in_turn = False
         self._speech_run = 0
         self._preroll.clear()
         return "end"
 
     def utterance(self) -> np.ndarray:
-        """The audio of the turn that just ended."""
+        """The audio of this turn so far. All of it, once the turn has ended."""
         return np.concatenate(self._frames)
