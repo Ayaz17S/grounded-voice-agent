@@ -54,3 +54,21 @@
 - **Bug:** in the first test run, "make it 8 pm instead" booked 8 pm but left the 7 pm booking active. The instructions never said what to do when a booking changes. With that added, the test passed 3 of 3 times.
 - **Takeaway:** a lot of the wait was work that could start earlier. Run the tests after a speed change too, because faster can also mean wrong.
 - **Still open:** Whisper sometimes takes more than 1s (2 of 8 test turns), and I don't know why. It also misheard some words in one live talk. I haven't found out if the mic, the small `base.en` model or the speed changes caused it.
+
+## Noise: fewer false interruptions and wrong words
+
+- **Metric:**
+  - Of 2,000 recorded noise clips, 44 interrupted the agent, down from 196. This was the first version, with `base.en`.
+  - Of 12 quieter background voices, the agent answered none, down from 9. All 16 sentences from the main speaker got through.
+  - In Docker, with noise around me: half of the normal replies started in under about 2.6s (3 turns), and stops took about 0.35s. Very few turns, so this is only a rough guide.
+- **What changed:**
+  - On a sound, the agent lowers its voice and keeps talking while it checks. My first version paused completely, which chopped up the speech.
+  - It learns how loud I usually am and ignores much quieter voices. I also turned off the browser setting that makes quiet sounds louder.
+  - Whisper makes up words when it hears noise, such as "Yeah" for a sneeze. Its own scores show when it is guessing, and those words are now ignored.
+  - If I pause and then carry on before hearing a reply, both parts become one sentence. In pieces, `small.en` got 16% of words wrong. Joined, 3%.
+  - If I interrupt and it can't understand me, it says "Sorry, could you say that again?"
+  - I moved from `base.en` to `small.en`. Whisper now gets 15s of sound to work on instead of 30s, so listening takes about 0.3s instead of 1.1 to 1.4s.
+- **Bugs:** after an interruption the speaker stayed paused, because `flush` never called `speaker.resume()`, so every later reply was silent. The noise check used `>` where it needed `<`, so clear words like "stop" were treated as noise.
+- **Takeaway:** a higher speech threshold blocks noise, but it blocks "stop" too. It worked better to react at once and decide a moment later. Limits also belong to one model: the ones for `base.en` let too much noise through with `small.en`.
+- **The cost:** stopping fully takes about 0.35s, up from under 0.2s.
+- **Still open:** the agent's voice is still a little unclear, and I don't know why. Loud noise close to me still causes wrong words. The two new tests, `short_stop` and `sneeze`, have not been run with the real language model yet.

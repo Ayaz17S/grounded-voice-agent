@@ -14,6 +14,7 @@ SAMPLE_RATE = 24_000
 BYTES_PER_SECOND = SAMPLE_RATE * 2  # 16-bit audio uses 2 bytes per sample
 QUIET = 0.005  # sound softer than this is cut from the start of a phrase
 FILLER = "One moment, let me check that."
+SAY_AGAIN = "Sorry, could you say that again?"
 VOICE_SERVICE = "https://speech.platform.bing.com/"
 
 log = logging.getLogger("voice")
@@ -125,25 +126,25 @@ def decode(decoder: av.CodecContext, mp3: bytes | None) -> np.ndarray:
     return np.concatenate([frame.to_ndarray()[0] for frame in frames] or [np.zeros(0, np.float32)])
 
 
-_filler: Clip | None = None
-_filler_pieces: list[bytes] = []
+_ready: dict[str, tuple[Clip, list[bytes]]] = {}  # phrases made at startup, with their sound
 
 
-async def prepare_filler() -> None:
-    """Make the filler once, at startup, so it can play without a delay."""
-    global _filler, _filler_pieces
-    clip = Clip(FILLER)
-    await clip.record()
-    _filler_pieces = [piece async for piece in clip.pieces()]
-    _filler = clip
+async def prepare_phrases() -> None:
+    """Make the fixed phrases once, at startup, so they can play without a delay."""
+    for text in (FILLER, SAY_AGAIN):
+        clip = Clip(text)
+        await clip.record()
+        _ready[text] = (clip, [piece async for piece in clip.pieces()])
 
 
-def filler() -> Clip:
-    """A fresh copy of the filler, ready to send. It has no sound if startup failed."""
-    clip = Clip(FILLER)
-    if _filler:
-        clip.words = _filler.words
-        clip.skipped_s = _filler.skipped_s
-    for piece in [*_filler_pieces, None]:
+def ready_clip(text: str) -> Clip:
+    """A fresh copy of a fixed phrase, ready to send. It has no sound if startup failed."""
+    clip = Clip(text)
+    pieces: list[bytes] = []
+    if text in _ready:
+        made, pieces = _ready[text]
+        clip.words = made.words
+        clip.skipped_s = made.skipped_s
+    for piece in [*pieces, None]:
         clip.waiting.put_nowait(piece)
     return clip

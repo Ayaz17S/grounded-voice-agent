@@ -1,0 +1,1 @@
+sneeze.wav: cut from sound 157297 by husky70, https://freesound.org/people/husky70/sounds/157297/ (CC0), taken from the ESC-10 dataset by Karol J. Piczak.

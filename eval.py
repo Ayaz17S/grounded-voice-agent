@@ -40,6 +40,8 @@ class Scenario:
     first: str  # what the user says
     expected: list[tuple[str, str]]  # active bookings we want at the end: (day, time)
     interruption: str | None = None  # said half a second after the agent starts speaking
+    gap_at_s: float | None = None  # stop for a moment after this many seconds of `first`
+    noise: str | None = None  # a sound file played at that moment, which must not interrupt
 
 
 SCENARIOS = {
@@ -52,8 +54,18 @@ SCENARIOS = {
         interruption="Actually, make it 8 pm instead.",
         expected=[(TOMORROW, "20:00")],
     ),
+    "short_stop": Scenario(
+        first="Book a table for John tomorrow at 7 pm.",
+        gap_at_s=0.64,  # between "Book a table" and "for John"
+        expected=[(TOMORROW, "19:00")],
+    ),
     "side_talk": Scenario(
         first="Mum, what time is dinner?",
+        expected=[],
+    ),
+    "sneeze": Scenario(
+        first="Mum, what time is dinner?",
+        noise="sneeze.wav",
         expected=[],
     ),
 }
@@ -66,6 +78,7 @@ class Result:
     found: list[tuple[str, str]]
     first_sound_s: list[float] = field(default_factory=list)
     stop_ms: int | None = None
+    checks: int = 0  # how many times the agent turned its voice down to check a sound
     error: str = ""
 
 
@@ -78,6 +91,10 @@ async def load_speech(text: str) -> list[bytes]:
     if not path.exists():
         SCENARIO_DIR.mkdir(exist_ok=True)
         await record_with_tts(text, path)
+    return load_sound(path)
+
+
+def load_sound(path: Path) -> list[bytes]:
     samples = decode_audio(str(path), sampling_rate=SAMPLE_RATE)
     loud = np.flatnonzero(np.abs(samples) > 0.01)
     samples = samples[loud[0] : loud[-1] + 1]  # cut the silence at both ends
@@ -116,6 +133,7 @@ class FakeBrowser:
         self.speech_ended = 0.0
         self.first_sound_s: list[float] = []
         self.stop_ms: int | None = None
+        self.checks = 0
         self.error = ""
 
     async def say(self, frames: list[bytes]) -> None:
@@ -125,6 +143,7 @@ class FakeBrowser:
         self.speech_started = time.perf_counter()
         self.to_say.extend(frames)
         await self.said_everything.wait()
+        self.finished.clear()  # a reply to the first half of a sentence doesn't count
 
     async def microphone(self) -> None:
         """Send one frame every 32 ms, like a real mic. Silence when there's nothing to say."""
@@ -156,6 +175,8 @@ class FakeBrowser:
                 print(f"    you said : {event['text']}")
             elif event["type"] == "tool":
                 print(f"    tool     : {event['text']}")
+            elif event["type"] == "hold":
+                self.checks += 1
             elif event["type"] == "flush":
                 await self.flush()
             elif event["type"] in ("done", "empty"):
@@ -204,7 +225,13 @@ def matches(found: list[tuple[str, str]], expected: list[tuple[str, str]]) -> bo
 
 async def run_scenario(name: str, scenario: Scenario) -> Result:
     first = await load_speech(scenario.first)
+    if scenario.gap_at_s:
+        # Longer than the pause that ends a turn, so the server takes it as two turns.
+        cut = round(scenario.gap_at_s / FRAME_S)
+        first[cut:cut] = [SILENCE] * round(0.8 / FRAME_S)
     interruption = await load_speech(scenario.interruption) if scenario.interruption else None
+    if scenario.noise:
+        interruption = load_sound(SCENARIO_DIR / scenario.noise)
 
     async with connect(f"ws://127.0.0.1:{PORT}/ws", max_size=None, proxy=None) as ws:
         browser = FakeBrowser(ws)
@@ -216,7 +243,9 @@ async def run_scenario(name: str, scenario: Scenario) -> Result:
                 if interruption:
                     await browser.heard_sound.wait()
                     await asyncio.sleep(0.5)
-                    if not browser.error:
+                    if scenario.noise:
+                        browser.to_say.extend(interruption)
+                    elif not browser.error:
                         await browser.say(interruption)
                 await browser.finished.wait()
         except TimeoutError:
@@ -226,6 +255,12 @@ async def run_scenario(name: str, scenario: Scenario) -> Result:
                 if task:
                     task.cancel()
 
+    if scenario.noise and not browser.error:
+        if browser.stop_ms is not None:
+            browser.error = "the noise interrupted the agent"
+        elif not browser.checks:
+            browser.error = "the noise never reached the agent, so this tested nothing"
+
     found = active_bookings()
     return Result(
         name=name,
@@ -233,6 +268,7 @@ async def run_scenario(name: str, scenario: Scenario) -> Result:
         found=found,
         first_sound_s=browser.first_sound_s,
         stop_ms=browser.stop_ms,
+        checks=browser.checks,
         error=browser.error,
     )
 
@@ -241,6 +277,8 @@ def report(result: Result, scenario: Scenario) -> None:
     print(f"    first sound after : {', '.join(f'{s:.2f}s' for s in result.first_sound_s) or '-'}")
     if result.stop_ms is not None:
         print(f"    stopped after     : {result.stop_ms} ms")
+    if result.checks:
+        print(f"    checked a sound   : {result.checks} time(s)")
     print(f"    database expected : {scenario.expected or 'no bookings'}")
     print(f"    database found    : {result.found or 'no bookings'}")
     if result.error:

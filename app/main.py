@@ -20,7 +20,7 @@ from app.clauses import split_clauses
 from app.events import events
 from app.session import Session, State, heard_text
 from app.store import store
-from app.vad import FRAME_BYTES, PAUSE_MS, START_MS, TurnDetector
+from app.vad import FRAME_BYTES, PAUSE_MS, SAMPLE_RATE, START_MS, TurnDetector
 
 load_dotenv()
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -29,6 +29,7 @@ log = logging.getLogger("voice")
 
 STATIC = Path(__file__).parent.parent / "static"
 FILLER_AFTER_S = 0.5  # if a booking takes longer than this, say something
+JOIN_WITHIN_S = 1.5  # speech this soon after an unclear part belongs to the same sentence
 MAX_TOOL_ROUNDS = 4  # stops the LLM from calling tools forever
 
 
@@ -42,9 +43,9 @@ async def lifespan(_app: FastAPI):
     db.create_tables()
     tts.open_connector()
     try:
-        await tts.prepare_filler()
+        await tts.prepare_phrases()
     except Exception as exc:
-        log.warning("No filler phrase, the voice service failed: %s", exc)
+        log.warning("Some fixed phrases are missing, the voice service failed: %s", exc)
     log.info("Ready: http://localhost:8000")
     yield
     await tts.close_connector()
@@ -100,18 +101,31 @@ async def voice_socket(ws: WebSocket, session_id: str | None = None) -> None:
             event = detector.process(frame)
             if event == "start":
                 session.early_text = None
+                session.sure = False
                 session.warm_up = asyncio.gather(llm.warm_up(), tts.warm_up())
                 if session.state in (State.THINKING, State.SPEAKING):
-                    await interrupt(session)
+                    await hold(session)  # turn the voice down now, decide in a moment
                 await ws.send_json({"type": "speech_start"})
+            elif event == "sure":
+                session.sure = True
+                if session.held and not session.voice.is_far(detector.utterance()):
+                    await interrupt(session)
+            elif event == "unsure" and session.held:
+                start_transcribing(session, detector.utterance())
+                if not await was_speech(session, detector.utterance()):
+                    detector.reset()
+                session.early_text = None  # it only covers the start of the speech
             elif event == "pause":
                 # Don't waste the rest of the pause: turn the speech into text now.
                 # If the user goes on talking, this text is thrown away.
-                audio = np.concatenate([*session.pending, detector.utterance()])
-                session.early_text = asyncio.create_task(stt.transcribe(audio))
+                start_transcribing(session, detector.utterance())
             elif event == "resume":
                 session.early_text = None
             elif event == "end":
+                if not session.early_text:
+                    start_transcribing(session, detector.utterance())
+                if session.held and not await was_speech(session, detector.utterance()):
+                    continue
                 session.pending.append(detector.utterance())
                 await ws.send_json({"type": "speech_end", "pause_ms": PAUSE_MS})
                 await session.set_state(State.THINKING)
@@ -124,9 +138,47 @@ async def voice_socket(ws: WebSocket, session_id: str | None = None) -> None:
         log.info("Client disconnected")
 
 
+def start_transcribing(session: Session, audio: np.ndarray) -> None:
+    """Start turning speech into text, together with any earlier part of the sentence."""
+    # While we check a sound, only that sound matters.
+    earlier = [] if session.held else session.pending
+    session.early_parts = len(earlier)
+    session.early_text = asyncio.create_task(stt.transcribe(np.concatenate([*earlier, audio])))
+
+
+async def hold(session: Session) -> None:
+    """Turn the agent's voice down. It keeps talking until we know it was interrupted."""
+    session.held = True
+    session.held_at = time.perf_counter()
+    await session.ws.send_json({"type": "hold"})
+
+
+async def was_speech(session: Session, audio: np.ndarray) -> bool:
+    """The agent heard a sound while talking. Interrupt if it was the user, else carry on."""
+    heard = await session.early_text
+    far = session.voice.is_far(audio)
+    if heard.believable(session.sure) and not far:
+        await interrupt(session)
+        return True
+    log.info("FALSE ALARM (%s), the agent carries on", "far away" if far else "unclear")
+    if far:
+        session.voice.ignore()
+    metrics.FALSE_ALARMS.inc()
+    session.held = False
+    session.early_text = None
+    await session.ws.send_json({"type": "carry_on"})
+    await session.set_state(session.state)  # puts the page's status line back
+    return False
+
+
 async def interrupt(session: Session) -> None:
-    session.interrupted_at = time.perf_counter()
+    session.held = False
+    if session.state not in (State.THINKING, State.SPEAKING):
+        # The reply had just ended when the sound came, so there is nothing to cut off.
+        await session.ws.send_json({"type": "carry_on"})
+        return
     session.was_interrupted = True
+    session.flushed.clear()  # the next turn waits until we know what the user heard
     session.turn.cancel()
     await asyncio.wait([session.turn])
     await session.set_state(State.INTERRUPTED)
@@ -142,13 +194,22 @@ async def handle_browser_event(session: Session, event: dict) -> None:
             await session.set_state(State.LISTENING)
 
     elif event["type"] == "flushed":
-        stop_ms = START_MS + round((time.perf_counter() - session.interrupted_at) * 1000)
+        stop_ms = START_MS + round((time.perf_counter() - session.held_at) * 1000)
         heard = heard_text(session.sent, event["seconds"])
         if heard:
             await session.remember({"role": "assistant", "content": heard})
+        elif await session.join_with_last_turn():
+            log.info("JOINED with the last turn, because no reply was heard yet")
+            events.publish("turn.joined", session.id)
+            session.flushed.set()
+            await session.ws.send_json({"type": "joined"})
+            if session.state == State.INTERRUPTED:
+                await session.set_state(State.LISTENING)
+            return
         events.publish("turn.interrupted", session.id, stop_ms=stop_ms)
         metrics.STOP.observe(stop_ms*0.001)
         log.info("INTERRUPTED after %d ms, heard %r", stop_ms, heard)
+        session.flushed.set()
         await session.ws.send_json({"type": "interrupted", "heard": heard, "stop_ms": stop_ms})
         if session.state == State.INTERRUPTED:
             await session.set_state(State.LISTENING)
@@ -170,25 +231,55 @@ async def run_turn_safely(session: Session) -> None:
 
 async def run_turn(session: Session) -> None:
     ws = session.ws
+    latest = session.pending[-1]
+    sure = session.sure
+    # An interruption has already passed this check.
+    far = not session.was_interrupted and session.voice.is_far(latest)
+    if session.was_interrupted:
+        await session.flushed.wait()
+    began_at = time.perf_counter() - len(latest) / SAMPLE_RATE
+    if began_at - session.unclear_at < JOIN_WITHIN_S and await session.join_with_last_turn():
+        log.info("JOINED with the part before it, which was unclear")
+    session.unclear_at = 0.0
     session.sent = []
+    session.asked = []
+    session.question = None
     kind = "after_interruption" if session.was_interrupted else "undisturbed"
     session.was_interrupted = False
     events.publish("turn.started", session.id)
     audio = np.concatenate(session.pending)
     early_text, session.early_text = session.early_text, None
+    if session.early_parts != len(session.pending) - 1:
+        early_text = None  # an earlier part of the sentence was added since
     t0 = time.perf_counter()
-    text = await (early_text or stt.transcribe(audio))
+    heard = await (early_text or stt.transcribe(audio))
     t1 = time.perf_counter()
+    recordings = session.pending.copy()
     session.pending.clear()
-    if not text:
+    if far or not heard.believable(sure):
+        # Whisper makes up words for noise, so words it doubts are not worth answering.
+        log.info("IGNORED %r (%s)", heard.text, "far away" if far else "unclear")
+        if far:
+            session.voice.ignore()
         metrics.TURNS.labels("empty").inc()
-        await ws.send_json({"type": "empty"})
+        if kind == "after_interruption" and not far:
+            session.asked = recordings
+            await ask_again(session)
+            return
+        if sure and not far:
+            session.asked = recordings
+            session.unclear_at = time.perf_counter()
+        await ws.send_json({"type": "empty", "reason": "far" if far else "unclear"})
         return
+    session.voice.accept(latest)
+    text = heard.text
     await ws.send_json({"type": "transcript", "text": text})
 
     if session.tool:
         await asyncio.wait([session.tool])  # a booking may still be finishing
-    await session.remember({"role": "user", "content": text})
+    session.asked = recordings
+    session.question = {"role": "user", "content": text}
+    await session.remember(session.question)
     log.info("MEMORY SENT TO LLM %s", session.history)
     reply_parts: list[str] = []
     marks: dict[str, float] = {}
@@ -196,7 +287,7 @@ async def run_turn(session: Session) -> None:
 
     def say_filler() -> None:
         marks.setdefault("first_clause", time.perf_counter())
-        jobs.put_nowait(tts.filler())
+        jobs.put_nowait(tts.ready_clip(tts.FILLER))
 
     async def tokens() -> AsyncIterator[str]:
         for _ in range(MAX_TOOL_ROUNDS):
@@ -236,6 +327,16 @@ async def run_turn(session: Session) -> None:
     events.publish("latency.recorded", session.id, **timings)
     record_metrics(kind, timings, whole_turn=time.perf_counter() - t0)
     await ws.send_json({"type": "done", "timings": timings})
+
+
+async def ask_again(session: Session) -> None:
+    """The user cut off our reply, but we couldn't understand why. Don't just go silent."""
+    await session.ws.send_json({"type": "reply_delta", "text": tts.SAY_AGAIN})
+    jobs: asyncio.Queue[tts.Clip | None] = asyncio.Queue()
+    jobs.put_nowait(tts.ready_clip(tts.SAY_AGAIN))
+    jobs.put_nowait(None)
+    await send_in_order(session, jobs, {})
+    await session.ws.send_json({"type": "empty", "reason": "asked_again"})
 
 
 def record_metrics(kind: str, timings: dict[str, float], whole_turn: float) -> None:

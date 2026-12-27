@@ -18,6 +18,7 @@ STEP = Histogram(
     ["step"],
     buckets=(0.1, 0.25, 0.5, 1, 2, 3, 5, 10, 20, 30, 60),
 )
+FALSE_ALARMS = Counter("voice_false_alarms", "Sounds that paused the agent but were not speech")
 TURNS = Counter("voice_turns", "Turns by how they ended", ["result"])
 
 # Create every label now, so each one starts at 0. Prometheus can't see a change

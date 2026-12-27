@@ -183,9 +183,14 @@
 <script>
 const $ = (id) => document.getElementById(id);
 let ws, replyLine = null;
+let youLine = null, agentLine = null;   // the lines of the turn being answered
 const VOICE_RATE = 24000;      // samples per second in the agent's voice
 const HEAD_START_S = 0.05;     // a little slack, so a late piece doesn't cause a crackle
+const AFTER_GAP_S = 0.25;      // more slack once a piece has come too late
+const SOFT = 0.25;             // how loud the voice is while the server checks a sound
 let speaker = null;            // plays the agent's voice
+let volume = null;             // the agent's volume knob
+let gaps = 0;                  // how often this reply's sound ran out before the next piece came
 let pieces = [];               // this turn's sound, with the time each piece plays
 let turnDone = false;
 let stoppedAt = 0, heardFirstSound = false, worstPing = 0;
@@ -216,6 +221,8 @@ function addSpeech(speaker, text) {
   const words = make("span", "", text);
   li.append(make("span", "speaker", speaker), words);
   addToLog(li);
+  if (speaker === "You") [youLine, agentLine] = [li, null];
+  else agentLine = li;
   return words;
 }
 
@@ -236,9 +243,13 @@ $("connect").addEventListener("click", async () => {
   $("connect").disabled = true;
   try {
     const stream = await navigator.mediaDevices.getUserMedia({
-      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
+      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true,
+        // Left on, it makes quiet people in the background as loud as you.
+        autoGainControl: false },
     });
     speaker = new AudioContext({ sampleRate: VOICE_RATE });
+    volume = speaker.createGain();
+    volume.connect(speaker.destination);
     const context = new AudioContext({ sampleRate: 16000 });
     await context.audioWorklet.addModule("/static/mic-worklet.js");
     const mic = new AudioWorkletNode(context, "mic-processor");
@@ -289,7 +300,11 @@ const handlers = {
     turnDone = false;
     replyLine = null;
     pieces = [];
+    gaps = 0;
   },
+  // The server heard something. Talk softly until it knows if that was you.
+  hold() { setVolume(SOFT); },
+  carry_on() { setVolume(1); },
   flush() {
     const seconds = secondsHeard();
     for (const piece of pieces) {
@@ -297,6 +312,7 @@ const handlers = {
       piece.source.stop();
     }
     pieces = [];
+    setVolume(1);
     tellServer({ type: "flushed", seconds });
   },
   interrupted(msg) {
@@ -305,6 +321,12 @@ const handlers = {
     if (msg.heard) heard = crossedOut ? "You never heard the crossed-out words." : `You heard: "${msg.heard}"`;
     addLine(`Interrupted. Stopped in ${msg.stop_ms} ms. ${heard}`, "numbers");
   },
+  // You went on before hearing a reply. The whole sentence will be shown as one line.
+  joined() {
+    youLine?.remove();
+    agentLine?.remove();
+    youLine = agentLine = replyLine = null;
+  },
   transcript(msg) { addSpeech("You", msg.text); },
   reply_delta(msg) {
     replyLine ??= addSpeech("Agent", "");
@@ -312,8 +334,12 @@ const handlers = {
     scrollToEnd();
   },
   tool(msg) { addLine(describeTool(msg.text), "numbers"); },
-  empty() {
-    addLine("I heard no words.", "numbers");
+  empty(msg) {
+    const reasons = {
+      far: "Ignored a quiet voice in the background. If that was you, say it again, a bit louder.",
+      unclear: "I couldn't make out any words.",
+    };
+    if (reasons[msg.reason]) addLine(reasons[msg.reason], "numbers");
     turnDone = true;
     finishTurnIfQuiet();
   },
@@ -324,10 +350,14 @@ const handlers = {
   },
   done(msg) {
     addTimings(msg.timings);
+    if (gaps) addLine(`The voice had ${gaps} short gap${gaps > 1 ? "s" : ""}, because the sound arrived too slowly.`, "numbers");
     turnDone = true;
     finishTurnIfQuiet();
   },
 };
+
+// Slides to the new volume, because a sudden jump makes a click.
+function setVolume(level) { volume.gain.setTargetAtTime(level, speaker.currentTime, 0.02); }
 
 // Sound arrives in small pieces. Each one is booked to start exactly when the
 // one before it ends, so the pieces join without a gap.
@@ -337,8 +367,12 @@ function playPiece(bytes) {
   buffer.copyToChannel(samples, 0);
   const source = speaker.createBufferSource();
   source.buffer = buffer;
-  source.connect(speaker.destination);
-  const start = Math.max(speaker.currentTime + HEAD_START_S, pieces.at(-1)?.end ?? 0);
+  source.connect(volume);
+  const previousEnd = pieces.at(-1)?.end ?? 0;
+  const late = pieces.length > 0 && previousEnd < speaker.currentTime;
+  if (late) gaps += 1;
+  const soonest = speaker.currentTime + (gaps ? AFTER_GAP_S : HEAD_START_S);
+  const start = pieces.length > 0 && !late ? previousEnd : soonest;
   const piece = { source, start, end: start + buffer.duration, levels: levelsOf(samples), done: false };
   pieces.push(piece);
   source.onended = () => {

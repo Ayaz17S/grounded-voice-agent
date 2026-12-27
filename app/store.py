@@ -38,6 +38,11 @@ class Store:
             pipe.expire(key, KEEP_SECONDS)
             await pipe.execute()
 
+    async def remove_message(self, session_id: str, message: dict) -> None:
+        """Remove the newest copy of this message."""
+        if self._redis:
+            await self._redis.lrem(f"history:{session_id}", -1, json.dumps(message))
+
     async def save_state(self, session_id: str, state: str) -> None:
         if self._redis:
             await self._redis.set(f"state:{session_id}", state, ex=KEEP_SECONDS)

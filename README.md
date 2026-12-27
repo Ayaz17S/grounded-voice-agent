@@ -8,8 +8,9 @@ A voice agent you can talk to in your browser. It takes bookings for a small res
 
 ## What it does
 
-- **Knows when you are done talking.** There is no button to hold. It waits for 0.6 seconds of silence, then answers.
-- **Stops when you talk over it.** It usually goes quiet in under 0.2 seconds.
+- **Knows when you are done talking.** There is no button to hold. It waits for 0.6 seconds of silence, then answers. If you were only pausing and carry on before you hear a reply, it joins both parts into one sentence.
+- **Stops when you talk over it.** It lowers its voice in about 0.2 seconds and stops in about 0.35.
+- **Ignores most noise.** A cough or a voice across the room makes it lower its voice for a moment, but most of the time it carries on.
 - **Remembers only what you heard.** If you cut it off, the words that never played are left out of its memory.
 - **Does real work.** It makes and cancels bookings in SQLite. The database refuses two bookings for the same day and time.
 - **Remembers you after a page reload.** With Redis running, a conversation is kept for an hour after its last change.
@@ -32,6 +33,8 @@ The browser and the server talk over one WebSocket. The reply is spoken phrase b
 
 To keep the wait short, some work starts before you finish. The server connects to the language model and the voice service while you are still talking, and Whisper starts on your words during the pause. If you go on talking, that early text is thrown away.
 
+When it hears a sound while it is speaking, it lowers its voice and checks three things: does it sound like speech, is it about as loud as you usually are, and is Whisper sure of the words? Only then does it stop. Whisper makes up words when it hears noise, so words it doubts are never answered.
+
 Around that loop, in Docker:
 
 | Part | Job |
@@ -52,7 +55,7 @@ You need [Docker Desktop](https://www.docker.com/products/docker-desktop/) and a
    LLM_API_KEY=your_groq_key
    LLM_BASE_URL=https://api.groq.com/openai/v1
    LLM_MODEL=openai/gpt-oss-20b
-   WHISPER_MODEL=base.en
+   WHISPER_MODEL=small.en
    TTS_VOICE=en-US-AriaNeural
    ```
 
@@ -61,6 +64,8 @@ You need [Docker Desktop](https://www.docker.com/products/docker-desktop/) and a
    ```powershell
    docker compose up --build
    ```
+
+   `small.en` hears better than `base.en`, but takes longer. If replies feel slow on your PC, try `base.en`.
 
 3. Open the agent in Chrome or Edge, press **Start talking**, and allow the microphone.
 
@@ -110,9 +115,11 @@ The tester plays recorded speech to the real server, then checks the database. W
 | --- | --- | --- |
 | `normal` | The user books a table for 7 pm | One booking, at 7 pm |
 | `correction` | The user interrupts with "make it 8 pm" | One booking, at 8 pm |
+| `short_stop` | The user pauses for 0.8 s in the middle of the sentence | One booking, at 7 pm |
 | `side_talk` | The user talks to someone else | Nothing |
+| `sneeze` | Someone sneezes while the agent is speaking | Nothing, and the agent must not stop |
 
-The tester starts its own server and uses its own database, so your bookings are safe. It does use your Groq requests: about 7 for each full run.
+The tester starts its own server and uses its own database, so your bookings are safe. It does use your Groq requests: about 12 for each full run.
 
 ## Results so far
 
@@ -121,8 +128,13 @@ The tester starts its own server and uses its own database, so your bookings are
 | First sound after you stop talking, before the speed work | Half the turns under 3.6 s | 7 turns in Docker |
 | The same, after the speed work | Half the turns under about 2.2 s, 95% under about 2.5 s | 5 normal turns in Docker |
 | First sound when your turn follows an interruption | Half the turns under about 1.9 s | 3 turns in Docker |
-| Time to go quiet when interrupted | Half the stops under about 175 ms | 3 interruptions in Docker |
-| Automatic tests passed | 8 of 8 | `normal` once, `correction` 3 times, `side_talk` 4 times |
+| First sound with the noise checks and `small.en` | Half the turns under about 2.6 s | 3 normal turns in Docker |
+| Time to go quiet when interrupted | Half the stops under about 350 ms | One short run in Docker, with noise in the room |
+| Quieter voices in the background that the agent answered | 0 of 12, down from 9 of 12 | Recordings with machine noise, played into Chrome, with `base.en` |
+| Wrong words when a sentence has two pauses in it | 3%, down from 16% | 40 recorded sentences, joined and in pieces, with `small.en` |
+| Automatic tests passed | 8 of 8 | Before the noise work: `normal` once, `correction` 3 times, `side_talk` 4 times |
+
+`short_stop` and `sneeze` have not been run against the real language model yet.
 
 The "about" numbers are read from the dashboard, which estimates them. For a booking, the first sound is a short "One moment, let me check that", so the real answer comes later.
 
@@ -130,8 +142,9 @@ These are small samples from one PC, so read them as a rough guide. [DEVLOG.md](
 
 ## Known problems
 
-- **Noise can interrupt it.** A cough or a voice in the room can stop the agent in the middle of a reply.
-- **Replies are slow.** Turning text into speech is usually the slowest step, at 1.3 to 2.6 seconds.
+- **Some noise still gets through.** A background voice as loud as yours can interrupt it. Loud noise close to you makes it mishear words.
+- **The voice can sound a little unclear.** The cause isn't known yet.
+- **Replies take 2 to 3 seconds.** The language model and turning text into speech each take most of a second.
 - **It runs on your PC only.** There is no login, so don't put it on the open internet as it is.
 
 ## Where things are
@@ -166,6 +179,8 @@ eval.py          the automatic tester
 5. Automatic tests
 6. Docker, Redis and Kafka
 7. Prometheus and Grafana
+8. Speed: a shorter wait before each reply
+9. Noise: fewer false interruptions and fewer wrong words
 
 ## Ideas used
 
@@ -173,4 +188,4 @@ eval.py          the automatic tester
 - [TurnGuide](https://arxiv.org/abs/2508.07375): turn-taking, and planning speech in text
 - [Evaluating Real-Time Voice Agents](https://arxiv.org/abs/2609.30798): check real outcomes, not just words
 
-The page uses the [Gabarito](https://github.com/naipefoundry/gabarito) font, under the SIL Open Font License (`static/fonts/OFL.txt`).
+The page uses the [Gabarito](https://github.com/naipefoundry/gabarito) font, under the SIL Open Font License (`static/fonts/OFL.txt`). The sneeze in the tests is a free recording, credited in `scenarios/CREDITS.txt`.
