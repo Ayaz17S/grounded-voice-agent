@@ -132,9 +132,7 @@ The tester starts its own server and uses its own database, so your bookings are
 | Time to go quiet when interrupted | Half the stops under about 350 ms | One short run in Docker, with noise in the room |
 | Quieter voices in the background that the agent answered | 0 of 12, down from 9 of 12 | Recordings with machine noise, played into Chrome, with `base.en` |
 | Wrong words when a sentence has two pauses in it | 3%, down from 16% | 40 recorded sentences, joined and in pieces, with `small.en` |
-| Automatic tests passed | 8 of 8 | Before the noise work: `normal` once, `correction` 3 times, `side_talk` 4 times |
-
-`short_stop` and `sneeze` have not been run against the real language model yet.
+| Automatic tests passed | 10 of 10 | `normal` once, `correction` 3 times, `side_talk` 4 times (all before the noise work), `short_stop` and `sneeze` once each |
 
 The "about" numbers are read from the dashboard, which estimates them. For a booking, the first sound is a short "One moment, let me check that", so the real answer comes later.
 
@@ -143,7 +141,6 @@ These are small samples from one PC, so read them as a rough guide. [DEVLOG.md](
 ## Known problems
 
 - **Some noise still gets through.** A background voice as loud as yours can interrupt it. Loud noise close to you makes it mishear words.
-- **The voice can sound a little unclear.** The cause isn't known yet.
 - **Replies take 2 to 3 seconds.** The language model and turning text into speech each take most of a second.
 - **It runs on your PC only.** There is no login, so don't put it on the open internet as it is.
 

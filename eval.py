@@ -132,6 +132,8 @@ class FakeBrowser:
         self.speech_started = 0.0
         self.speech_ended = 0.0
         self.first_sound_s: list[float] = []
+        self.samples = 0  # how much of the agent's voice we got
+        self.too_loud = 0  # samples at the loudest possible level, a sign of distortion
         self.stop_ms: int | None = None
         self.checks = 0
         self.error = ""
@@ -162,6 +164,8 @@ class FakeBrowser:
     async def listen(self) -> None:
         async for message in self.ws:
             if isinstance(message, bytes):
+                self.samples += len(message) // 2
+                self.too_loud += int(np.sum(np.abs(np.frombuffer(message, "<i2") / 32768) > 0.99))
                 if not self.heard_sound.is_set():
                     self.first_sound_s.append(time.perf_counter() - self.speech_ended)
                     self.heard_sound.set()
@@ -171,6 +175,8 @@ class FakeBrowser:
             event = json.loads(message)
             if event["type"] == "speech_end":
                 self.pieces.clear()
+            elif event["type"] == "joined":
+                self.stop_ms = None  # that was a pause in a sentence, not an interruption
             elif event["type"] == "transcript":
                 print(f"    you said : {event['text']}")
             elif event["type"] == "tool":
@@ -260,6 +266,9 @@ async def run_scenario(name: str, scenario: Scenario) -> Result:
             browser.error = "the noise interrupted the agent"
         elif not browser.checks:
             browser.error = "the noise never reached the agent, so this tested nothing"
+
+    if not browser.error and browser.too_loud > browser.samples * 0.01:
+        browser.error = "the agent's voice is distorted"
 
     found = active_bookings()
     return Result(

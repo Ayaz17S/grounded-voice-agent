@@ -71,4 +71,13 @@
 - **Bugs:** after an interruption the speaker stayed paused, because `flush` never called `speaker.resume()`, so every later reply was silent. The noise check used `>` where it needed `<`, so clear words like "stop" were treated as noise.
 - **Takeaway:** a higher speech threshold blocks noise, but it blocks "stop" too. It worked better to react at once and decide a moment later. Limits also belong to one model: the ones for `base.en` let too much noise through with `small.en`.
 - **The cost:** stopping fully takes about 0.35s, up from under 0.2s.
-- **Still open:** the agent's voice is still a little unclear, and I don't know why. Loud noise close to me still causes wrong words. The two new tests, `short_stop` and `sneeze`, have not been run with the real language model yet.
+- **Tests:** `short_stop` and `sneeze` each passed once with the real language model.
+- **Still open:** loud noise close to me still causes wrong words.
+
+## Voice: a distortion bug
+
+- **Problem:** the agent's voice had been unclear since the speed work. The same voice saved straight to a file sounded clear, so the fault had to be in my code.
+- **Bug:** the MP3 decoder gave samples as whole numbers up to 32767, but my code expected -1 to 1 and cut off everything above 1. In a test with that clear file, about 80% of the samples ended up at full volume.
+- **Fix:** use the `mp3float` decoder, which gives -1 to 1. In a Chrome test, the sound now matches the clear file almost exactly.
+- **Takeaway:** test each part alone. One clear file showed that the voice service was fine. No error appeared, because distorted sound is still sound.
+- **New check:** `eval.py` now fails if the voice is distorted. It also no longer reports a pause inside a sentence as a slow stop.

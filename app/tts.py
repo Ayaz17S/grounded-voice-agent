@@ -67,7 +67,9 @@ class Clip:
             if not any(char.isalnum() for char in self.text):
                 return  # nothing to pronounce, such as a lone emoji
             voice = os.getenv("TTS_VOICE", "en-US-AriaNeural")
-            decoder = av.CodecContext.create("mp3", "r")
+            # "mp3float" gives samples from -1 to 1. Plain "mp3" may give whole numbers up
+            # to 32767, which _add() would cut to 1, and the voice comes out distorted.
+            decoder = av.CodecContext.create("mp3float", "r")
             speech = edge_tts.Communicate(
                 self.text, voice, boundary="WordBoundary", connector=_connector
             )
