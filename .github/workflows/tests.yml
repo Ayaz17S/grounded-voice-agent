@@ -1,0 +1,36 @@
+# GitHub runs this file on its own computer after every push.
+name: Tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read # these jobs only read the code, they never change it
+
+jobs:
+  unit:
+    name: Unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13" # the same as in the Dockerfile
+          cache: pip # keeps the downloaded packages for next time
+      - name: Install packages
+        run: pip install -r requirements.txt
+      - name: Run the tests
+        run: python -m unittest -v
+
+  docker:
+    name: Docker image
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build the image
+        run: docker build -t voice-agent .
+      - name: Check that the app loads inside it
+        run: docker run --rm voice-agent python -c "import app.main; print('It loads')"

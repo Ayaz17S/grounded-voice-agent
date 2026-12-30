@@ -97,3 +97,14 @@
 - **Found while testing with a copy of the language model:** when I asked for the evening, it offered noon. When I corrected a booking that wasn't saved yet, it asked for a booking number. Both are fixed.
 - **Takeaway:** checking and saving have to be one step that nobody can get in between. And if something must always be true, put it in the code, not in the instructions to the language model.
 - **Still open:** not tried yet with the real language model on Groq or with my own mic. Anyone who knows a booking number can cancel or move that booking.
+
+## Tests on every push
+
+- **Metric:** 37 tests pass in about a second, up from 25. They use no Groq requests.
+- **What changed:**
+  - 12 new tests cover the conversation: remembering only the words that were heard, joining a split sentence, ignoring words Whisper doubts, and not losing a booking when interrupted.
+  - Whisper, the language model and the voice are replaced by stand-ins that give fixed answers.
+  - GitHub runs all the tests after every push. It also builds the Docker image and checks that the app loads inside it.
+- **How the tests were tested:** the app was broken on purpose in 8 ways, and each time at least one test failed.
+- **Takeaway:** a test that has never failed proves little. An `async` test inside a plain `TestCase` never runs, but still counts as passed. It needs `IsolatedAsyncioTestCase`.
+- **Still open:** the real Whisper, language model and voice are only checked by `eval.py`, which GitHub doesn't run.

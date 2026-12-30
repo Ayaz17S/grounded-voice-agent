@@ -1,5 +1,7 @@
 # Grounded Voice Agent
 
+[![Tests](https://github.com/Ayaz17S/grounded-voice-agent/actions/workflows/tests.yml/badge.svg)](https://github.com/Ayaz17S/grounded-voice-agent/actions/workflows/tests.yml)
+
 A voice receptionist you can talk to in your browser. It tells people which times are free and takes their bookings. A settings file decides which business it works for: a restaurant and a clinic are included. You can interrupt it at any time, and it saves to a real database before it says a booking is made.
 
 ![The agent page: a plate that draws the conversation around its rim, next to the transcript and the free times](docs/agent.png)
@@ -125,11 +127,13 @@ It answers three questions: how long you wait, which step takes the time, and ho
 
 ## Test it
 
-The booking rules have their own tests. They take a few seconds and use no Groq requests:
+These tests check the booking rules and the conversation: interruptions, noise, and saving only after a yes. Whisper, the language model and the voice are replaced by stand-ins, so they take a few seconds and use no Groq requests:
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest
 ```
+
+GitHub runs them after every push, and also checks that the Docker image builds and the app loads inside it. The steps are in `.github/workflows/tests.yml`.
 
 The voice tester plays recorded speech to the real server, then checks the database. What the agent *says* doesn't count.
 
@@ -199,7 +203,7 @@ businesses/      one settings file for each business
 static/          the web page
 monitoring/      Prometheus and Grafana settings
 scenarios/       recorded speech for the tests
-tests/           tests for the booking rules
+tests/           tests for the booking rules and the conversation
 eval.py          the automatic voice tester
 ```
 
@@ -215,6 +219,7 @@ eval.py          the automatic voice tester
 8. Speed: a shorter wait before each reply
 9. Noise: fewer false interruptions and fewer wrong words
 10. Bookings: free times, a read-back before saving, and any business
+11. Tests for the conversation, run by GitHub after every push
 
 ## Ideas used
 
