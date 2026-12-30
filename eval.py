@@ -11,7 +11,7 @@ import urllib.request
 import wave
 from collections import deque
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import timedelta
 from pathlib import Path
 
 import edge_tts
@@ -21,8 +21,10 @@ from websockets.asyncio.client import connect
 
 ROOT = Path(__file__).parent
 os.environ["BOOKINGS_DB"] = str(ROOT / "eval.db")  # must be set before importing db
+os.environ["BUSINESS"] = "restaurant"  # the sentences below are about tables
 
 from app import db  # noqa: E402
+from app.business import get_business  # noqa: E402
 from app.tts import BYTES_PER_SECOND  # noqa: E402
 
 PORT = 8001
@@ -32,13 +34,15 @@ FRAME_SAMPLES = 512
 FRAME_S = FRAME_SAMPLES / SAMPLE_RATE  # 0.032 seconds
 SILENCE = bytes(FRAME_SAMPLES * 2)
 TIMEOUT_S = 60
-TOMORROW = (date.today() + timedelta(days=1)).isoformat()
+TOMORROW = (get_business().now().date() + timedelta(days=1)).isoformat()
+BOOK = "Book a table for two for John tomorrow at 7 pm."
 
 
 @dataclass
 class Scenario:
     first: str  # what the user says
     expected: list[tuple[str, str]]  # active bookings we want at the end: (day, time)
+    then: str | None = None  # said when the first reply has ended
     interruption: str | None = None  # said half a second after the agent starts speaking
     gap_at_s: float | None = None  # stop for a moment after this many seconds of `first`
     noise: str | None = None  # a sound file played at that moment, which must not interrupt
@@ -46,18 +50,25 @@ class Scenario:
 
 SCENARIOS = {
     "normal": Scenario(
-        first="Book a table for John tomorrow at 7 pm.",
+        first=BOOK,
+        then="Yes, please.",
         expected=[(TOMORROW, "19:00")],
     ),
     "correction": Scenario(
-        first="Book a table for John tomorrow at 7 pm.",
+        first=BOOK,
         interruption="Actually, make it 8 pm instead.",
+        then="Yes, please.",
         expected=[(TOMORROW, "20:00")],
     ),
     "short_stop": Scenario(
-        first="Book a table for John tomorrow at 7 pm.",
-        gap_at_s=0.64,  # between "Book a table" and "for John"
+        first=BOOK,
+        gap_at_s=0.64,  # between "Book a table" and "for two"
+        then="Yes, please.",
         expected=[(TOMORROW, "19:00")],
+    ),
+    "no_yes": Scenario(
+        first=BOOK,  # and then the user says nothing more
+        expected=[],
     ),
     "side_talk": Scenario(
         first="Mum, what time is dinner?",
@@ -220,7 +231,7 @@ def clear_bookings() -> None:
 
 
 def active_bookings() -> list[tuple[str, str]]:
-    return sorted((row["day"], row["time"]) for row in db.list_bookings() if row["status"] == "confirmed")
+    return sorted((row["day"], row["time"]) for row in db.list_bookings("restaurant") if row["status"] == "confirmed")
 
 
 def matches(found: list[tuple[str, str]], expected: list[tuple[str, str]]) -> bool:
@@ -236,6 +247,7 @@ async def run_scenario(name: str, scenario: Scenario) -> Result:
         cut = round(scenario.gap_at_s / FRAME_S)
         first[cut:cut] = [SILENCE] * round(0.8 / FRAME_S)
     interruption = await load_speech(scenario.interruption) if scenario.interruption else None
+    then = await load_speech(scenario.then) if scenario.then else None
     if scenario.noise:
         interruption = load_sound(SCENARIO_DIR / scenario.noise)
 
@@ -254,6 +266,9 @@ async def run_scenario(name: str, scenario: Scenario) -> Result:
                     elif not browser.error:
                         await browser.say(interruption)
                 await browser.finished.wait()
+                if then and not browser.error:
+                    await browser.say(then)
+                    await browser.finished.wait()
         except TimeoutError:
             browser.error = f"no finished reply within {TIMEOUT_S} seconds"
         finally:

@@ -3,25 +3,31 @@ import logging
 import os
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
-from datetime import date
+from datetime import timedelta
 
 import httpx2
-from openai import AsyncOpenAI, DefaultAsyncHttpx2Client
+from openai import APIError, AsyncOpenAI, DefaultAsyncHttpx2Client
 
-from app.tools import TOOLS
+from app.business import get_business, to_time
+from app.tools import menu
 
-SYSTEM_PROMPT = (
-    "You are a friendly voice assistant. Your reply will be read aloud, so "
-    "answer in one or two short sentences of plain text, unless the user asks "
-    "for something longer. Do not use markdown, lists or emojis. "
-    "You also take bookings for a small restaurant that has one table. "
-    "To book, you need a name, a day and a time. Ask for whatever is missing "
-    "and never guess it. Say that a booking was made or cancelled only when "
-    "the tool result says ok is true. If it says false, explain why. "
-    "Always tell the user their booking number. "
-    "When the user changes the day or time of a booking they already have, "
-    "make the new booking first. If ok is true, you must also cancel the old "
-    "booking, so that only one is left."
+RULES = (
+    "Your reply will be read aloud, so answer in one or two short sentences of plain "
+    "text. Do not use markdown, lists or emojis. "
+    "You take bookings. Ask for whatever is missing and never guess it. "
+    "When someone asks what is free, use find_free_times. Offer only the times in "
+    "offer_these, and mention also_free only if they ask for more. If they name a "
+    "time that is not in the list, call find_free_times again with that time, to get the "
+    "nearest ones. Say at most three times in one reply. Never name a free time that did not "
+    "come from a tool. "
+    "Once you know everything a booking needs, call prepare_booking at once, without "
+    "writing anything. It checks if the time is free, so don't use find_free_times first. "
+    "It also reads the details to the customer and asks if they are right, so never do "
+    "that yourself. If they say yes, call save_booking. If they "
+    "correct something, call prepare_change with only what is different. "
+    "A booking is made only when save_booking says it is saved. "
+    "To change a saved booking, call prepare_change, then save_booking after a yes. "
+    "If a tool result says ok is false, explain why in plain words."
 )
 
 log = logging.getLogger("voice")
@@ -68,13 +74,50 @@ def thinking_options(model: str) -> dict:
     return {"reasoning_effort": "low"} if "gpt-oss" in model else {}
 
 
+def opening_hours() -> str:
+    """Such as "monday 10:00-13:00 and 17:00-20:00, saturday 10:00-13:00"."""
+    days = []
+    for weekday, periods in get_business().hours.items():
+        times = " and ".join(f"{to_time(opens)}-{to_time(closes)}" for opens, closes in periods)
+        days.append(f"{weekday} {times}")
+    return ", ".join(days)
+
+
+def system_prompt() -> str:
+    business = get_business()
+    now = business.now()
+    # Working out "next Friday" is a common mistake for a small model, so give it the dates.
+    days = ", ".join(f"{now + timedelta(days=n):%A %Y-%m-%d}" for n in range(1, 8))
+    return (
+        f"You are the friendly voice receptionist of {business.name}, {business.about}. "
+        f"{RULES} {business.notes} "
+        f"Opening hours: {opening_hours()}. If a customer says a time without am or pm, "
+        "take the one that is inside the opening hours. "
+        f"Today is {now:%A %Y-%m-%d} and the time is {now:%H:%M}. The next days are {days}."
+    )
+
+
 async def stream_reply(history: list[dict]) -> AsyncIterator[str | ToolCall]:
-    today = f"Today is {date.today():%A, %Y-%m-%d}."
+    """Ask the LLM. If it writes a tool call that the service rejects, ask once more."""
+    started = False
+    try:
+        async for item in _ask(history):
+            started = True
+            yield item
+    except APIError as exc:
+        if started or exc.code != "tool_use_failed":
+            raise
+        log.warning("The LLM wrote a broken tool call, asking again: %s", exc)
+        async for item in _ask(history):
+            yield item
+
+
+async def _ask(history: list[dict]) -> AsyncIterator[str | ToolCall]:
     model = os.getenv("LLM_MODEL", "openai/gpt-oss-20b")
     stream = await _client.chat.completions.create(
         model=model,
-        messages=[{"role": "system", "content": f"{SYSTEM_PROMPT} {today}"}, *history],
-        tools=TOOLS,
+        messages=[{"role": "system", "content": system_prompt()}, *history],
+        tools=menu(),
         stream=True,
         **thinking_options(model),
     )

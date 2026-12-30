@@ -1,0 +1,65 @@
+# A restaurant with six tables. Change this file to suit a real one.
+name = "The Corner Table"
+about = "a small restaurant"
+timezone = "Asia/Kolkata"
+
+unit = "table"            # what gets taken when someone books
+customer_picks = false    # may the customer ask for one table by name?
+
+step_minutes = 30         # bookings can start every 30 minutes
+notice_minutes = 30       # the earliest booking is this long from now
+days_ahead = 60           # how far ahead people can book
+closed = []               # days off, such as [2027-01-26, 2027-03-22]
+
+# Anything else the agent should know. It must not promise things that are not here.
+notes = "Bigger groups than the largest table should call the restaurant."
+
+# A booking must end before closing time. Leave out a day to stay closed on it.
+[hours]
+monday = ["12:00-15:00", "19:00-23:00"]
+tuesday = ["12:00-15:00", "19:00-23:00"]
+wednesday = ["12:00-15:00", "19:00-23:00"]
+thursday = ["12:00-15:00", "19:00-23:00"]
+friday = ["12:00-15:00", "19:00-23:00"]
+saturday = ["12:00-15:00", "19:00-23:00"]
+sunday = ["12:00-15:00", "19:00-23:00"]
+
+[[services]]
+name = "table"
+spoken = "a table"
+minutes = 90
+
+# `seats` makes the agent ask how many people are coming.
+# If you rename a table here, bookings already made keep the old name.
+[[units]]
+name = "Table 1"
+seats = 2
+
+[[units]]
+name = "Table 2"
+seats = 2
+
+[[units]]
+name = "Table 3"
+seats = 4
+
+[[units]]
+name = "Table 4"
+seats = 4
+
+[[units]]
+name = "Table 5"
+seats = 4
+
+[[units]]
+name = "Table 6"
+seats = 8
+
+[page]
+heading = "Book a table by talking"
+intro = "Ask which times are free, or say a day, a time and how many people. You can interrupt whenever you like."
+examples = [
+    "Which times are free tomorrow evening for two?",
+    "Book a table for four for John tomorrow at 7 pm.",
+    "Move booking number 3 to 8 pm.",
+]

@@ -1,0 +1,62 @@
+# A clinic with two doctors. The names are made up.
+name = "Green Lane Clinic"
+about = "a small clinic with two doctors"
+timezone = "Asia/Kolkata"
+
+unit = "doctor"           # what gets taken when someone books
+customer_picks = true     # may the customer ask for one doctor by name?
+
+step_minutes = 15         # visits can start every 15 minutes
+notice_minutes = 30       # the earliest visit is this long from now
+days_ahead = 30           # how far ahead people can book
+closed = []               # days off, such as [2027-01-26, 2027-03-22]
+
+# Anything else the agent should know. It must not promise things that are not here.
+notes = """
+You only book visits. Never give medical advice, and never guess what is wrong with someone. \
+Do not ask why they want a visit. \
+If it sounds like an emergency, tell them to call 112 or go to the nearest hospital now. \
+Doctor Rao only works on weekday mornings."""
+
+# A visit must end before closing time. Leave out a day to stay closed on it.
+[hours]
+monday = ["10:00-13:00", "17:00-20:00"]
+tuesday = ["10:00-13:00", "17:00-20:00"]
+wednesday = ["10:00-13:00", "17:00-20:00"]
+thursday = ["10:00-13:00", "17:00-20:00"]
+friday = ["10:00-13:00", "17:00-20:00"]
+saturday = ["10:00-13:00"]
+
+[[services]]
+name = "first visit"
+spoken = "a first visit"
+minutes = 30
+
+[[services]]
+name = "follow-up"
+spoken = "a follow-up visit"
+minutes = 15
+
+# If you rename a doctor here, visits already booked keep the old name.
+[[units]]
+name = "Doctor Mehta"
+
+[[units]]
+name = "Doctor Rao"
+services = ["follow-up"]  # leave this out if they do everything
+
+[units.hours]             # leave this out if they work whenever the clinic is open
+monday = ["10:00-13:00"]
+tuesday = ["10:00-13:00"]
+wednesday = ["10:00-13:00"]
+thursday = ["10:00-13:00"]
+friday = ["10:00-13:00"]
+
+[page]
+heading = "Book a visit by talking"
+intro = "Ask which times are free, or say which kind of visit you need and when. You can interrupt whenever you like."
+examples = [
+    "When is Doctor Mehta free tomorrow?",
+    "Book a follow-up for John on Monday at 11 am.",
+    "Move booking number 3 to 5 pm.",
+]

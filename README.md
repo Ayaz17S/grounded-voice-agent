@@ -1,8 +1,8 @@
 # Grounded Voice Agent
 
-A voice agent you can talk to in your browser. It takes bookings for a small restaurant with one table. You can interrupt it at any time, and it checks a real database before it says a booking is made.
+A voice receptionist you can talk to in your browser. It tells people which times are free and takes their bookings. A settings file decides which business it works for: a restaurant and a clinic are included. You can interrupt it at any time, and it saves to a real database before it says a booking is made.
 
-![The agent page: a plate that draws the conversation around its rim, next to the transcript and the bookings](docs/agent.png)
+![The agent page: a plate that draws the conversation around its rim, next to the transcript and the free times](docs/agent.png)
 
 *Screenshot from a test run, with recorded speech and made-up replies.*
 
@@ -12,7 +12,10 @@ A voice agent you can talk to in your browser. It takes bookings for a small res
 - **Stops when you talk over it.** It lowers its voice in about 0.2 seconds and stops in about 0.35.
 - **Ignores most noise.** A cough or a voice across the room makes it lower its voice for a moment, but most of the time it carries on.
 - **Remembers only what you heard.** If you cut it off, the words that never played are left out of its memory.
-- **Does real work.** It makes and cancels bookings in SQLite. The database refuses two bookings for the same day and time.
+- **Knows what is free.** It offers up to three times. If the one you want is taken, it offers the nearest ones, or the next day with room.
+- **Reads the booking back.** Nothing is saved until you have heard all the details and answered. The code writes that sentence, not the language model, so you hear exactly what will be saved.
+- **Never gives the last place away twice.** If two people want the last table at the same moment, one of them has to wait, and is then offered another time.
+- **Works for other businesses.** Opening hours, tables or doctors, and how long a booking takes are in one file.
 - **Remembers you after a page reload.** With Redis running, a conversation is kept for an hour after its last change.
 - **Measures itself.** Every turn is timed and shown on a Grafana dashboard.
 
@@ -26,6 +29,7 @@ flowchart LR
     LLM --> TTS[edge-tts<br>text to speech]
     TTS --> Speaker[Your speakers]
     LLM <--> Tools[Booking tools]
+    Settings[Business settings] --> Tools
     Tools <--> DB[(SQLite)]
 ```
 
@@ -34,6 +38,8 @@ The browser and the server talk over one WebSocket. The reply is spoken phrase b
 To keep the wait short, some work starts before you finish. The server connects to the language model and the voice service while you are still talking, and Whisper starts on your words during the pause. If you go on talking, that early text is thrown away.
 
 When it hears a sound while it is speaking, it lowers its voice and checks three things: does it sound like speech, is it about as loud as you usually are, and is Whisper sure of the words? Only then does it stop. Whisper makes up words when it hears noise, so words it doubts are never answered.
+
+A booking takes two steps. First, the language model asks for a booking, and the code checks that the time is free and reads the details out. After your yes, the code checks again and saves it, while anyone else who wants to save has to wait.
 
 Around that loop, in Docker:
 
@@ -57,6 +63,7 @@ You need [Docker Desktop](https://www.docker.com/products/docker-desktop/) and a
    LLM_MODEL=openai/gpt-oss-20b
    WHISPER_MODEL=small.en
    TTS_VOICE=en-US-AriaNeural
+   BUSINESS=restaurant
    ```
 
 2. Start everything:
@@ -79,9 +86,24 @@ The first start is slower, because it downloads the Whisper model. Headphones he
 
 Things to try:
 
-- "Book a table for John tomorrow at 7 pm."
+- "Which times are free tomorrow evening for two?"
+- "Book a table for two for John tomorrow at 7 pm."
 - "Actually, make it 8 pm instead." (say it while the agent is speaking)
+- "Yes, please."
 - "Cancel booking number 3."
+
+## Use it for another business
+
+Set `BUSINESS=clinic` in `.env` and start the app again. It now books visits with two doctors.
+
+For your own business, copy `businesses/restaurant.toml` or `businesses/clinic.toml` to a new file, such as `businesses/salon.toml`, change it, and set `BUSINESS=salon`. With Docker, start it with `docker compose up --build`, so the new file is included. In the file you set:
+
+- the opening hours, and days off
+- what people can book, and how many minutes each takes
+- what gets taken by a booking: tables with seats, or people such as doctors, with their own hours if needed
+- anything else the agent should know, and what the page says
+
+Each business only sees its own bookings. The two included businesses are made up.
 
 ## Run it without Docker
 
@@ -103,7 +125,13 @@ It answers three questions: how long you wait, which step takes the time, and ho
 
 ## Test it
 
-The tester plays recorded speech to the real server, then checks the database. What the agent *says* doesn't count.
+The booking rules have their own tests. They take a few seconds and use no Groq requests:
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest
+```
+
+The voice tester plays recorded speech to the real server, then checks the database. What the agent *says* doesn't count.
 
 ```powershell
 .\.venv\Scripts\python.exe eval.py              # every test once
@@ -113,13 +141,14 @@ The tester plays recorded speech to the real server, then checks the database. W
 
 | Test | What happens | What must be in the database |
 | --- | --- | --- |
-| `normal` | The user books a table for 7 pm | One booking, at 7 pm |
-| `correction` | The user interrupts with "make it 8 pm" | One booking, at 8 pm |
-| `short_stop` | The user pauses for 0.8 s in the middle of the sentence | One booking, at 7 pm |
+| `normal` | The user books a table for 7 pm and says yes | One booking, at 7 pm |
+| `correction` | The user interrupts with "make it 8 pm", then says yes | One booking, at 8 pm |
+| `short_stop` | The user pauses for 0.8 s in the middle of the sentence, then says yes | One booking, at 7 pm |
+| `no_yes` | The user asks for a table but never says yes | Nothing |
 | `side_talk` | The user talks to someone else | Nothing |
 | `sneeze` | Someone sneezes while the agent is speaking | Nothing, and the agent must not stop |
 
-The tester starts its own server and uses its own database, so your bookings are safe. It does use your Groq requests: about 12 for each full run.
+The tester starts its own server and uses its own database, so your bookings are safe. It does use your Groq requests: about 11 for each full run.
 
 ## Results so far
 
@@ -132,9 +161,11 @@ The tester starts its own server and uses its own database, so your bookings are
 | Time to go quiet when interrupted | Half the stops under about 350 ms | One short run in Docker, with noise in the room |
 | Quieter voices in the background that the agent answered | 0 of 12, down from 9 of 12 | Recordings with machine noise, played into Chrome, with `base.en` |
 | Wrong words when a sentence has two pauses in it | 3%, down from 16% | 40 recorded sentences, joined and in pieces, with `small.en` |
-| Automatic tests passed | 10 of 10 | `normal` once, `correction` 3 times, `side_talk` 4 times (all before the noise work), `short_stop` and `sneeze` once each |
+| Booking rule tests passed | 25 of 25 | No language model needed |
+| Voice tests after the booking changes | 6 of 6 | Each test once, with a scripted stand-in for the language model and a different voice |
+| Voice tests before the booking changes | 10 of 10 | `normal` once, `correction` 3 times, `side_talk` 4 times (all before the noise work), `short_stop` and `sneeze` once each |
 
-The "about" numbers are read from the dashboard, which estimates them. For a booking, the first sound is a short "One moment, let me check that", so the real answer comes later.
+The "about" numbers are read from the dashboard, which estimates them. In these runs, a booking started with a short "One moment, let me check that", so the real answer came later. Bookings are no longer slowed down on purpose, so you should rarely hear that now.
 
 These are small samples from one PC, so read them as a rough guide. [DEVLOG.md](DEVLOG.md) has the numbers and the bugs from every stage.
 
@@ -142,7 +173,8 @@ These are small samples from one PC, so read them as a rough guide. [DEVLOG.md](
 
 - **Some noise still gets through.** A background voice as loud as yours can interrupt it. Loud noise close to you makes it mishear words.
 - **Replies take 2 to 3 seconds.** The language model and turning text into speech each take most of a second.
-- **It runs on your PC only.** There is no login, so don't put it on the open internet as it is.
+- **It runs on your PC only.** There is no login, and the page shows everyone's bookings, so don't put it on the open internet as it is.
+- **Anyone can cancel or move a booking if they know its number.** It doesn't check the name yet.
 
 ## Where things are
 
@@ -154,17 +186,21 @@ app/
   llm.py         the language model and its instructions
   clauses.py     cuts the reply into phrases to speak
   tts.py         text to speech
-  tools.py       the booking actions the model may ask for
+  tools.py       the booking actions the model may ask for, and the read-back
+  bookings.py    the booking rules: what is free, and saving safely
+  business.py    reads the settings of the business
   db.py          the bookings database
   session.py     one conversation: its state and what was heard
   store.py       saves conversations in Redis
   events.py      sends events to Kafka
   analytics.py   reads the events from Kafka
   metrics.py     the numbers Prometheus collects
+businesses/      one settings file for each business
 static/          the web page
 monitoring/      Prometheus and Grafana settings
 scenarios/       recorded speech for the tests
-eval.py          the automatic tester
+tests/           tests for the booking rules
+eval.py          the automatic voice tester
 ```
 
 ## Built in stages
@@ -178,6 +214,7 @@ eval.py          the automatic tester
 7. Prometheus and Grafana
 8. Speed: a shorter wait before each reply
 9. Noise: fewer false interruptions and fewer wrong words
+10. Bookings: free times, a read-back before saving, and any business
 
 ## Ideas used
 

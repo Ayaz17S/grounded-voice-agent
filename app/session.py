@@ -8,6 +8,7 @@ from fastapi import WebSocket
 
 from app.store import store
 from app.stt import Heard
+from app.tools import Desk
 from app.tts import Clip
 from app.vad import UsualVoice
 
@@ -34,7 +35,8 @@ class Session:
     early_parts: int = 0  # how many recordings from `pending` are included in early_text
     warm_up: asyncio.Future | None = None  # connecting to the LLM and voice early
     turn: asyncio.Task | None = None
-    tool: asyncio.Task | None = None  # the booking job in progress, if any
+    tool: asyncio.Task[str] | None = None  # the booking job in progress, if any
+    desk: Desk = field(default_factory=Desk)  # the booking that is waiting for a yes
     sure: bool = False  # was the last sound surely someone talking?
     voice: UsualVoice = field(default_factory=UsualVoice)
     held: bool = False  # is the agent's voice turned down while we check a sound?

@@ -6,16 +6,18 @@ import time
 import uuid
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from datetime import date
 from pathlib import Path
 
 import numpy as np
 from dotenv import load_dotenv
-from fastapi import FastAPI, Response, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Response, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
-from app import db, llm, metrics, stt, tools, tts
+from app import bookings, db, llm, metrics, stt, tools, tts
+from app.business import get_business
 from app.clauses import split_clauses
 from app.events import events
 from app.session import Session, State, heard_text
@@ -35,6 +37,7 @@ MAX_TOOL_ROUNDS = 4  # stops the LLM from calling tools forever
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    log.info("Working for: %s", get_business().name)  # stops here if its settings are wrong
     await store.connect()
     events.start()
     log.info("Loading Whisper (the first run downloads the model)...")
@@ -67,9 +70,31 @@ async def ping() -> dict:
     return {"ok": True}
 
 
+@app.get("/business")
+async def business_page() -> dict:
+    """What the page needs to know to show itself for this business."""
+    business = get_business()
+    return {
+        "name": business.name,
+        **business.page,
+        "services": list(business.services),
+        "largest_party": business.largest_party,
+        "today": business.now().date().isoformat(),
+    }
+
+
+@app.get("/free-times")
+async def free_times(day: date, service: str, party: int | None = None) -> list[dict]:
+    wish = bookings.Wish(day=day, service=service, party=party)
+    try:
+        return await asyncio.to_thread(bookings.day_overview, wish)
+    except bookings.NotPossible as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
 @app.get("/bookings")
-async def bookings() -> list[dict]:
-    return await asyncio.to_thread(db.list_bookings)
+async def saved_bookings() -> list[dict]:
+    return await asyncio.to_thread(db.list_bookings, get_business().key)
 
 
 @app.get("/metrics")
@@ -80,7 +105,8 @@ async def metrics_page() -> Response:
 @app.websocket("/ws")
 async def voice_socket(ws: WebSocket, session_id: str | None = None) -> None:
     await ws.accept()
-    session = Session(ws, id=session_id or str(uuid.uuid4()))
+    # The business is part of the id, so a clinic never picks up a restaurant conversation.
+    session = Session(ws, id=f"{get_business().key}:{session_id or uuid.uuid4()}")
     session.history = await store.load_history(session.id)
     detector = TurnDetector()
     log.info("Client connected")
@@ -191,6 +217,7 @@ async def handle_browser_event(session: Session, event: dict) -> None:
             if session.sent:
                 reply = " ".join(clip.text for clip in session.sent)
                 await session.remember({"role": "assistant", "content": reply})
+                session.desk.customer_heard(reply)
             await session.set_state(State.LISTENING)
 
     elif event["type"] == "flushed":
@@ -198,6 +225,7 @@ async def handle_browser_event(session: Session, event: dict) -> None:
         heard = heard_text(session.sent, event["seconds"])
         if heard:
             await session.remember({"role": "assistant", "content": heard})
+            session.desk.customer_heard(heard)
         elif await session.join_with_last_turn():
             log.info("JOINED with the last turn, because no reply was heard yet")
             events.publish("turn.joined", session.id)
@@ -301,9 +329,16 @@ async def run_turn(session: Session) -> None:
                 yield item
             if not calls:
                 return
+            if reply_parts:
+                yield " "
             for call in calls:
-                await use_tool(session, call, say_filler)
-            yield " "
+                if words := await use_tool(session, call, say_filler):
+                    # The code has decided what to say, so the LLM isn't asked again.
+                    words = f" {words}" if reply_parts else words
+                    reply_parts.append(words)
+                    await ws.send_json({"type": "reply_delta", "text": words})
+                    yield words
+                    return
 
     async with asyncio.TaskGroup() as group:
         group.create_task(send_in_order(session, jobs, marks))
@@ -349,8 +384,11 @@ def record_metrics(kind: str, timings: dict[str, float], whole_turn: float) -> N
         metrics.FIRST_SOUND.labels(kind).observe(timings["ttfa"])
 
 
-async def use_tool(session: Session, call: llm.ToolCall, say_filler: Callable[[], None]) -> None:
-    """Run one tool. If it is slow, say something so the user isn't left waiting."""
+async def use_tool(session: Session, call: llm.ToolCall, say_filler: Callable[[], None]) -> str:
+    """Run one tool. If it is slow, say something so the user isn't left waiting.
+
+    Returns the words to read out, or "" if the LLM should decide what to say.
+    """
     log.info("TOOL START %s %s", call.name, call.arguments)
     await session.ws.send_json({"type": "tool", "text": f"{call.name} {call.arguments}"})
     session.tool = asyncio.create_task(run_and_remember(session, call))
@@ -360,21 +398,25 @@ async def use_tool(session: Session, call: llm.ToolCall, say_filler: Callable[[]
         say_filler()
         await asyncio.shield(session.tool)
     await session.ws.send_json({"type": "tool", "text": f"result {session.history[-1]['content']}"})
+    return session.tool.result()
 
 
-async def run_and_remember(session: Session, call: llm.ToolCall) -> None:
+async def run_and_remember(session: Session, call: llm.ToolCall) -> str:
     """Do the work, then write the request and its result into the history together."""
     started = time.perf_counter()
-    result = await tools.run(call.name, call.arguments)
+    result = await tools.run(session.desk, call.name, call.arguments)
     seconds = round(time.perf_counter() - started, 3)
     events.publish("tool.executed", session.id, tool=call.name, ok=result["ok"], seconds=seconds)
     metrics.STEP.labels("tool").observe(seconds)
     log.info("TOOL RESULT %s", result)
-    function = {"name": call.name, "arguments": call.arguments}
+    # Not kept here, because the user may cut it off. What they hear is saved later.
+    words = result.pop("say", "")
+    function = {"name": call.name, "arguments": call.arguments or "{}"}
     await session.remember(
         {"role": "assistant", "tool_calls": [{"id": call.id, "type": "function", "function": function}]},
         {"role": "tool", "tool_call_id": call.id, "content": json.dumps(result)},
     )
+    return words
 
 
 async def send_in_order(session: Session, jobs: asyncio.Queue, marks: dict[str, float]) -> None:

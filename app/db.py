@@ -1,8 +1,7 @@
-"""The restaurant's booking book. This is the truth, whatever the agent says."""
+"""The booking book. This is the truth, whatever the agent says."""
 import os
 import sqlite3
 from contextlib import closing
-from datetime import date, datetime
 from pathlib import Path
 
 # The tester sets BOOKINGS_DB, so it never touches your real bookings.
@@ -16,9 +15,18 @@ CREATE TABLE IF NOT EXISTS bookings (
     time   TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'confirmed'
 );
-CREATE UNIQUE INDEX IF NOT EXISTS one_booking_per_slot
-    ON bookings (day, time) WHERE status = 'confirmed';
+-- From when there was one table. Now several people can book the same time.
+DROP INDEX IF EXISTS one_booking_per_slot;
 """
+
+# Columns added later. Bookings made before then get the default value.
+NEW_COLUMNS = {
+    "business": "TEXT NOT NULL DEFAULT 'restaurant'",
+    "service": "TEXT NOT NULL DEFAULT 'table'",
+    "unit": "TEXT NOT NULL DEFAULT 'Table 1'",
+    "party": "INTEGER",
+    "minutes": "INTEGER NOT NULL DEFAULT 90",
+}
 
 
 def connect() -> closing:
@@ -31,38 +39,55 @@ def connect() -> closing:
 def create_tables() -> None:
     with connect() as conn:
         conn.executescript(SCHEMA)
-
-
-def create_booking(name: str, day: str, time: str) -> dict:
-    day = date.fromisoformat(day).isoformat()
-    time = datetime.strptime(time, "%H:%M").strftime("%H:%M")
-    if day < date.today().isoformat():
-        return {"ok": False, "error": "That day is in the past."}
-    with connect() as conn:
-        try:
-            cursor = conn.execute(
-                "INSERT INTO bookings (name, day, time) VALUES (?, ?, ?)",
-                (name, day, time),
-            )
-        except sqlite3.IntegrityError:
-            return {"ok": False, "error": "That day and time is already booked."}
+        existing = {row["name"] for row in conn.execute("PRAGMA table_info(bookings)")}
+        for column, kind in NEW_COLUMNS.items():
+            if column not in existing:
+                conn.execute(f"ALTER TABLE bookings ADD COLUMN {column} {kind}")
         conn.commit()
-        return {"ok": True, "booking_id": cursor.lastrowid, "name": name, "day": day, "time": time}
 
 
-def cancel_booking(booking_id: int) -> dict:
+def bookings_on(conn: sqlite3.Connection, business: str, day: str) -> list[sqlite3.Row]:
+    return conn.execute(
+        "SELECT * FROM bookings WHERE business = ? AND day = ? AND status = 'confirmed'",
+        (business, day),
+    ).fetchall()
+
+
+def get_booking(conn: sqlite3.Connection, business: str, booking_id: int) -> sqlite3.Row | None:
+    return conn.execute(
+        "SELECT * FROM bookings WHERE business = ? AND id = ? AND status = 'confirmed'",
+        (business, booking_id),
+    ).fetchone()
+
+
+def insert_booking(conn: sqlite3.Connection, values: dict) -> int:
+    columns = ", ".join(values)
+    marks = ", ".join(f":{column}" for column in values)
+    return conn.execute(f"INSERT INTO bookings ({columns}) VALUES ({marks})", values).lastrowid
+
+
+def update_booking(conn: sqlite3.Connection, booking_id: int, values: dict) -> None:
+    changes = ", ".join(f"{column} = :{column}" for column in values)
+    conn.execute(f"UPDATE bookings SET {changes} WHERE id = :id", {**values, "id": booking_id})
+
+
+def cancel_booking(business: str, booking_id: int) -> bool:
+    """Returns False if there is no active booking with that number."""
     with connect() as conn:
         cursor = conn.execute(
-            "UPDATE bookings SET status = 'cancelled' WHERE id = ? AND status = 'confirmed'",
-            (booking_id,),
+            "UPDATE bookings SET status = 'cancelled' "
+            "WHERE business = ? AND id = ? AND status = 'confirmed'",
+            (business, booking_id),
         )
-        if cursor.rowcount == 0:
-            return {"ok": False, "error": "There is no active booking with that number."}
         conn.commit()
-        return {"ok": True, "booking_id": booking_id, "status": "cancelled"}
+        return cursor.rowcount == 1
 
 
-def list_bookings() -> list[dict]:
+def list_bookings(business: str) -> list[dict]:
     with connect() as conn:
-        rows = conn.execute("SELECT id, name, day, time, status FROM bookings ORDER BY id DESC LIMIT 20")
+        rows = conn.execute(
+            "SELECT id, name, day, time, service, unit, party, status FROM bookings "
+            "WHERE business = ? ORDER BY id DESC LIMIT 20",
+            (business,),
+        )
         return [dict(row) for row in rows]

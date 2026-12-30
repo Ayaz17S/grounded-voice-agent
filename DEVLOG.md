@@ -81,3 +81,19 @@
 - **Fix:** use the `mp3float` decoder, which gives -1 to 1. In a Chrome test, the sound now matches the clear file almost exactly.
 - **Takeaway:** test each part alone. One clear file showed that the voice service was fine. No error appeared, because distorted sound is still sound.
 - **New check:** `eval.py` now fails if the voice is distorted. It also no longer reports a pause inside a sentence as a slow stop.
+
+## Bookings: free times, for any business
+
+- **Metric:** 25 of 25 booking tests passed. They need no language model. All 6 voice tests passed once each, with a scripted stand-in for the language model and a different voice.
+- **What changed:**
+  - The agent says which times are free. If one is taken, it offers the nearest ones.
+  - It reads the booking back, and saves it only after I have heard all of it and answered. The code writes that sentence, not the language model.
+  - Opening hours, tables or doctors, and booking lengths moved into a settings file. The same code now runs a restaurant and a clinic.
+  - Several tables can be booked at the same time. Moving a booking keeps its number.
+  - I removed the pretend 1.5s booking delay.
+- **Bugs:**
+  - The clash check used `<=` where it needed `<`. A table booked until 8:30 was not free at 8:30.
+  - `save()` looked for a free table first and locked the database after. Two people could both see the last table as free, and both got it. The lock has to come before the look.
+- **Found while testing with a copy of the language model:** when I asked for the evening, it offered noon. When I corrected a booking that wasn't saved yet, it asked for a booking number. Both are fixed.
+- **Takeaway:** checking and saving have to be one step that nobody can get in between. And if something must always be true, put it in the code, not in the instructions to the language model.
+- **Still open:** not tried yet with the real language model on Groq or with my own mic. Anyone who knows a booking number can cancel or move that booking.

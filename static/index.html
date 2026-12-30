@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='15' fill='%232c50c4'/%3E%3Ccircle cx='16' cy='16' r='9' fill='white'/%3E%3C/svg%3E">
-<title>Voice agent: book the table</title>
+<title>Voice agent</title>
 <style>
   @font-face {
     font-family: Gabarito;
@@ -96,7 +96,14 @@
   tr.cancelled td:not(:last-child) { text-decoration: line-through; }
   tr.new td { animation: written 2.4s ease-out; }
   @keyframes written { from { background: #fff3cf; } }
-  #no-bookings { color: var(--ink-soft); }
+  #no-bookings, #no-times { color: var(--ink-soft); }
+
+  .choices { display: flex; flex-wrap: wrap; gap: 10px 20px; margin-bottom: 14px; }
+  .choices label { display: flex; align-items: center; gap: 8px; color: var(--ink-soft); }
+  select { font: inherit; color: var(--ink); background: var(--porcelain); border: 1px solid #a9c2b9; border-radius: 10px; padding: 7px 10px; }
+  #times { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; font-variant-numeric: tabular-nums; }
+  #times li { padding: 6px 12px; border-radius: 10px; background: var(--porcelain); font-weight: 600; }
+  #times li.taken { background: none; color: #55635f; font-weight: 400; text-decoration: line-through; }
 
   .steps { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 0 0 12px; padding: 0; list-style: none; font-size: 0.95rem; color: var(--ink-soft); }
   .steps li::before { content: ""; display: inline-block; width: 11px; height: 11px; margin-right: 7px; border-radius: 3px; background: var(--c); }
@@ -121,8 +128,8 @@
 <body>
 <main class="page">
   <section class="table">
-    <h1>Book the table by talking</h1>
-    <p class="intro">This restaurant has one table. Say a name, a day and a time. You can interrupt whenever you like.</p>
+    <h1 id="heading">Book by talking</h1>
+    <p class="intro" id="intro"></p>
     <div class="plate">
       <canvas id="plate" aria-hidden="true"></canvas>
       <div class="middle">
@@ -144,13 +151,20 @@
         <ul id="log"></ul>
         <div class="hint">
           Things you can say:
-          <ul>
-            <li>“Book a table for John tomorrow at 7 pm.”</li>
-            <li>“Actually, make it 8 pm instead.”</li>
-            <li>“Cancel booking number 3.”</li>
-          </ul>
+          <ul id="examples"></ul>
         </div>
       </div>
+    </section>
+
+    <section>
+      <h2>Free times</h2>
+      <div class="choices">
+        <label>Day <select id="day"></select></label>
+        <label id="service-choice" hidden>For <select id="service"></select></label>
+        <label id="party-choice" hidden>People <select id="party"></select></label>
+      </div>
+      <ul id="times"></ul>
+      <p id="no-times" hidden></p>
     </section>
 
     <section>
@@ -158,7 +172,7 @@
       <p id="no-bookings">No bookings yet.</p>
       <div class="scroll" id="book" hidden>
         <table>
-          <thead><tr><th>No.</th><th>Name</th><th>Day</th><th>Time</th><th>Status</th></tr></thead>
+          <thead><tr><th>No.</th><th>Name</th><th>What</th><th>Day</th><th>Time</th><th>Status</th></tr></thead>
           <tbody id="bookings"></tbody>
         </table>
       </div>
@@ -432,19 +446,31 @@ function niceDay(day) {
   return date.toLocaleDateString("en-GB", options);
 }
 
-// Turns 'create_booking {"name": ...}' into a sentence. Unknown text is shown as it is.
+// Such as "Table 2, 4 people" or "follow-up, Doctor Mehta".
+function describeBooking(row) {
+  const parts = business?.largest_party ? [row.unit] : [row.service, row.unit];
+  if (row.party) parts.push(row.party === 1 ? "1 person" : `${row.party} people`);
+  return parts.join(", ");
+}
+
+// Turns 'prepare_booking {"name": ...}' into a sentence. Unknown text is shown as it is.
 function describeTool(text) {
   const space = text.indexOf(" ");
   const name = text.slice(0, space);
   try {
     const data = JSON.parse(text.slice(space + 1));
-    if (name === "create_booking") return `Trying to book: ${data.name}, ${niceDay(data.day)}, ${data.time}`;
+    if (name === "find_free_times") return `Looking for free times: ${niceDay(data.day)}${data.time ? `, ${data.time}` : ""}`;
+    if (name === "prepare_booking") return `Checking: ${data.name}, ${niceDay(data.day)}, ${data.time}`;
+    if (name === "prepare_change") return `Checking a change to booking ${data.booking_id}`;
+    if (name === "save_booking") return "Trying to save it";
     if (name === "cancel_booking") return `Trying to cancel booking ${data.booking_id}`;
     if (name !== "result") return text;
     if (!data.ok) return `Not done: ${data.error}`;
-    return data.status === "cancelled"
-      ? `Cancelled: booking ${data.booking_id}`
-      : `Booked: number ${data.booking_id}, ${data.name}, ${niceDay(data.day)}, ${data.time}`;
+    if (data.status === "cancelled") return `Cancelled: booking ${data.booking_id}`;
+    if (data.status === "saved") return `Saved: number ${data.booking_id}, ${data.details}`;
+    if (data.details) return "It is free. Not saved until you say yes.";
+    if (!data.offer_these.length) return "No free times found.";
+    return `Free on ${data.day}: ${[...data.offer_these, ...data.also_free].length} times`;
   } catch {
     return text;
   }
@@ -581,6 +607,54 @@ async function pingLoop() {
 }
 pingLoop();
 
+// Fills in the words and choices for this business.
+let business = null;
+async function loadBusiness() {
+  try {
+    business = await (await fetch("/business")).json();
+  } catch {
+    setTimeout(loadBusiness, 1000);   // the server is still starting
+    return;
+  }
+  document.title = `${business.name}: voice agent`;
+  $("heading").textContent = business.heading;
+  $("intro").textContent = `${business.name}. ${business.intro}`;
+  $("examples").replaceChildren(...business.examples.map((text) => make("li", "", `“${text}”`)));
+  const [year, month, date] = business.today.split("-").map(Number);
+  for (let n = 0; n < 14; n += 1) {
+    const day = new Date(Date.UTC(year, month - 1, date + n)).toISOString().slice(0, 10);
+    $("day").add(new Option(n === 0 ? "Today" : n === 1 ? "Tomorrow" : niceDay(day), day));
+  }
+  $("day").selectedIndex = 1;
+  for (const service of business.services) $("service").add(new Option(service));
+  for (let people = 1; people <= business.largest_party; people += 1) $("party").add(new Option(people));
+  $("party").value = Math.min(2, business.largest_party);
+  $("service-choice").hidden = business.services.length < 2;
+  $("party-choice").hidden = !business.largest_party;
+  for (const id of ["day", "service", "party"]) $(id).addEventListener("change", showFreeTimes);
+  shownBookings = "";   // draw the bookings again, now that we know how to describe them
+  showFreeTimes();
+  setInterval(showFreeTimes, 30_000);   // times that have passed drop out
+}
+
+async function showFreeTimes() {
+  if (!business) return;
+  const choice = new URLSearchParams({ day: $("day").value, service: $("service").value });
+  if (business.largest_party) choice.set("party", $("party").value);
+  try {
+    const answer = await fetch(`/free-times?${choice}`, { cache: "no-store" });
+    const data = await answer.json();
+    const times = answer.ok ? data : [];
+    $("times").replaceChildren(...times.map(({ time, free }) => {
+      const li = make("li", free ? "" : "taken", time);
+      if (!free) li.title = "Taken";
+      return li;
+    }));
+    $("no-times").hidden = times.length > 0;
+    $("no-times").textContent = answer.ok ? "Closed, or no times left on this day." : data.detail;
+  } catch { /* the server is restarting, and the next try will show them */ }
+}
+
 // Shows what is really in the database, not what the agent claims.
 let shownBookings = "", seenIds = null;
 async function bookingsLoop() {
@@ -595,17 +669,19 @@ async function bookingsLoop() {
         tr.className = row.status;
         if (seenIds && !seenIds.has(row.id)) tr.classList.add("new");
         const status = row.status[0].toUpperCase() + row.status.slice(1);
-        for (const value of [row.id, row.name, niceDay(row.day), row.time, status]) {
+        for (const value of [row.id, row.name, describeBooking(row), niceDay(row.day), row.time, status]) {
           tr.insertCell().textContent = value;
         }
         return tr;
       }));
       seenIds = new Set(rows.map((row) => row.id));
+      showFreeTimes();   // a booking changes what is free
     }
   } catch { /* the server is restarting, so try again */ }
   setTimeout(bookingsLoop, 1000);
 }
 bookingsLoop();
+loadBusiness();
 </script>
 </body>
 </html>

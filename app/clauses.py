@@ -2,7 +2,7 @@
 import re
 from collections.abc import AsyncIterator
 
-CLAUSE_END = re.compile(r"[.!?,;:]\s")
+CLAUSE_END = re.compile(r"(?<!Dr)(?<!Mr)(?<!Ms)(?<!Mrs)[.!?,;:]\s")
 MIN_CHARS = 20
 
 
