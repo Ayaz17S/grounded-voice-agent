@@ -1,11 +1,13 @@
 """The business this agent works for, read from a settings file in businesses/."""
 import os
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from functools import lru_cache
 from pathlib import Path
 from zoneinfo import ZoneInfo
+
+from app import db
 
 FOLDER = Path(__file__).parent.parent / "businesses"
 WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
@@ -27,7 +29,7 @@ class Unit:
     """One thing that can be taken by one booking at a time: a table, or a doctor."""
 
     name: str
-    hours: Hours
+    hours: Hours | None  # None means whenever the business is open
     seats: int | None
     services: list[str]
 
@@ -79,9 +81,14 @@ def read_hours(table: dict[str, list[str]]) -> Hours:
         hours[weekday] = []
         for period in periods:
             opens, closes = (to_minutes(time) for time in period.split("-"))
+            closes = closes or 24 * 60  # closing at 00:00 means midnight
             if opens >= closes:
-                raise ValueError(f"{weekday} {period}: closing must be after opening.")
+                raise ValueError(f"{weekday.title()} {period}: closing must be after opening, and not after midnight.")
             hours[weekday].append((opens, closes))
+        hours[weekday].sort()
+        for (_, closes), (opens, _) in zip(hours[weekday], hours[weekday][1:]):
+            if opens < closes:
+                raise ValueError(f"{weekday.title()}: two of the opening times overlap.")
     return hours
 
 
@@ -91,14 +98,13 @@ def load(key: str) -> Business:
         choices = ", ".join(sorted(file.stem for file in FOLDER.glob("*.toml")))
         raise ValueError(f"There is no businesses/{key}.toml. BUSINESS can be: {choices}")
     data = tomllib.loads(path.read_text(encoding="utf-8"))
-    hours = read_hours(data["hours"])
     services = {row["name"]: Service(**row) for row in data["services"]}
     units = {}
     for row in data["units"]:
         can_do = row.get("services", list(services))
         if unknown := set(can_do) - set(services):
             raise ValueError(f"{row['name']}: unknown services {unknown}")
-        own_hours = read_hours(row["hours"]) if "hours" in row else hours
+        own_hours = read_hours(row["hours"]) if "hours" in row else None
         units[row["name"]] = Unit(row["name"], own_hours, row.get("seats"), can_do)
     return Business(
         key=key,
@@ -106,7 +112,7 @@ def load(key: str) -> Business:
         about=data["about"],
         notes=data["notes"].strip(),
         timezone=ZoneInfo(data["timezone"]),
-        hours=hours,
+        hours=read_hours(data["hours"]),
         unit_word=data["unit"],
         customer_picks=data["customer_picks"],
         step_minutes=data["step_minutes"],
@@ -121,5 +127,21 @@ def load(key: str) -> Business:
 
 @lru_cache
 def get_business() -> Business:
-    """The business named by BUSINESS in .env. Read once, on first use."""
-    return load(os.getenv("BUSINESS", "restaurant"))
+    """The business named by BUSINESS in .env, with the hours its owner has set.
+
+    Read on first use, and again after the owner saves new hours.
+    """
+    business = load(os.getenv("BUSINESS", "restaurant"))
+    saved = db.load_setting(business.key, "hours")
+    if not saved:
+        return business
+    closed = [date.fromisoformat(day) for day in saved["closed"]]
+    return replace(business, hours=read_hours(saved["hours"]), closed=closed)
+
+
+def set_hours(hours: dict[str, list[str]], closed: list[date]) -> None:
+    """Save the owner's opening hours and days off. They count from the next question on."""
+    read_hours(hours)  # refuses hours that make no sense
+    days = sorted({day.isoformat() for day in closed})
+    db.save_setting(get_business().key, "hours", {"hours": hours, "closed": days})
+    get_business.cache_clear()

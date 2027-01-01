@@ -18,6 +18,7 @@ A voice receptionist you can talk to in your browser. It tells people which time
 - **Reads the booking back.** Nothing is saved until you have heard all the details and answered. The code writes that sentence, not the language model, so you hear exactly what will be saved.
 - **Never gives the last place away twice.** If two people want the last table at the same moment, one of them has to wait, and is then offered another time.
 - **Works for other businesses.** Opening hours, tables or doctors, and how long a booking takes are in one file.
+- **Has a page for the owner.** Behind a password, the owner sees, adds, changes and cancels bookings, and sets opening hours and days off. The agent uses new hours at once. Customers never see other people's names on their page.
 - **Remembers you after a page reload.** With Redis running, a conversation is kept for an hour after its last change.
 - **Measures itself.** Every turn is timed and shown on a Grafana dashboard.
 
@@ -66,7 +67,10 @@ You need [Docker Desktop](https://www.docker.com/products/docker-desktop/) and a
    WHISPER_MODEL=small.en
    TTS_VOICE=en-US-AriaNeural
    BUSINESS=restaurant
+   OWNER_PASSWORD=choose_your_own_password
    ```
+
+   The owner password needs at least 10 characters. Use letters and numbers only, because Docker reads a `$` in this file in its own way. Without a password, the owner page stays shut.
 
 2. Start everything:
 
@@ -81,6 +85,7 @@ You need [Docker Desktop](https://www.docker.com/products/docker-desktop/) and a
 | Page | Address |
 | --- | --- |
 | Agent | http://localhost:8000 |
+| Owner page | http://localhost:8000/owner |
 | Dashboard | http://localhost:3000 |
 | Prometheus | http://localhost:9090 |
 
@@ -105,7 +110,7 @@ For your own business, copy `businesses/restaurant.toml` or `businesses/clinic.t
 - what gets taken by a booking: tables with seats, or people such as doctors, with their own hours if needed
 - anything else the agent should know, and what the page says
 
-Each business only sees its own bookings. The two included businesses are made up.
+Once the owner saves opening hours or days off on the owner page, those are used instead of the ones in the file. Each business only sees its own bookings. The two included businesses are made up.
 
 ## Run it without Docker
 
@@ -127,7 +132,7 @@ It answers three questions: how long you wait, which step takes the time, and ho
 
 ## Test it
 
-These tests check the booking rules and the conversation: interruptions, noise, and saving only after a yes. Whisper, the language model and the voice are replaced by stand-ins, so they take a few seconds and use no Groq requests:
+These tests check the booking rules, the owner page and its login, and the conversation: interruptions, noise, and saving only after a yes. Whisper, the language model and the voice are replaced by stand-ins, so they take a few seconds and use no Groq requests:
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest
@@ -177,7 +182,7 @@ These are small samples from one PC, so read them as a rough guide. [DEVLOG.md](
 
 - **Some noise still gets through.** A background voice as loud as yours can interrupt it. Loud noise close to you makes it mishear words.
 - **Replies take 2 to 3 seconds.** The language model and turning text into speech each take most of a second.
-- **It runs on your PC only.** There is no login, and the page shows everyone's bookings, so don't put it on the open internet as it is.
+- **It runs on your PC only.** The owner page has a login, but the app has no HTTPS yet, so don't put it on the open internet as it is.
 - **Anyone can cancel or move a booking if they know its number.** It doesn't check the name yet.
 
 ## Where things are
@@ -193,6 +198,7 @@ app/
   tools.py       the booking actions the model may ask for, and the read-back
   bookings.py    the booking rules: what is free, and saving safely
   business.py    reads the settings of the business
+  owner.py       the owner page: login, bookings and opening hours
   db.py          the bookings database
   session.py     one conversation: its state and what was heard
   store.py       saves conversations in Redis
@@ -200,10 +206,10 @@ app/
   analytics.py   reads the events from Kafka
   metrics.py     the numbers Prometheus collects
 businesses/      one settings file for each business
-static/          the web page
+static/          the web pages, for customers and for the owner
 monitoring/      Prometheus and Grafana settings
 scenarios/       recorded speech for the tests
-tests/           tests for the booking rules and the conversation
+tests/           tests for the booking rules, the conversation and the owner page
 eval.py          the automatic voice tester
 ```
 
@@ -220,6 +226,7 @@ eval.py          the automatic voice tester
 9. Noise: fewer false interruptions and fewer wrong words
 10. Bookings: free times, a read-back before saving, and any business
 11. Tests for the conversation, run by GitHub after every push
+12. An owner page with a login
 
 ## Ideas used
 

@@ -87,15 +87,9 @@
   .numbers + .numbers { margin-top: -10px; }
   .error { padding-left: 18px; color: var(--tomato); font-weight: 600; }
 
-  .scroll { overflow-x: auto; }
-  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-  th { font-weight: 400; font-size: 0.95rem; color: var(--ink-soft); }
-  th, td { text-align: left; padding: 9px 16px 9px 0; border-bottom: 1px solid #a9c2b9; white-space: nowrap; }
-  td:nth-child(2) { font-weight: 600; white-space: normal; }
-  tr.cancelled td { color: #55635f; font-weight: 400; }
-  tr.cancelled td:not(:last-child) { text-decoration: line-through; }
-  tr.new td { animation: written 2.4s ease-out; }
-  @keyframes written { from { background: #fff3cf; } }
+  #bookings { margin: 0; padding: 0; list-style: none; }
+  #bookings li { padding: 9px 0; border-bottom: 1px solid #a9c2b9; }
+  #bookings li.cancelled { color: #55635f; text-decoration: line-through; }
   #no-bookings, #no-times { color: var(--ink-soft); }
 
   .choices { display: flex; flex-wrap: wrap; gap: 10px 20px; margin-bottom: 14px; }
@@ -119,10 +113,8 @@
     .page { grid-template-columns: minmax(0, 1fr); }
     .table { position: static; }
     .plate { max-width: 400px; margin-top: 20px; }
-    th, td { padding-right: 12px; }
     .talk { height: auto; max-height: 60vh; min-height: 0; }
   }
-  @media (prefers-reduced-motion: reduce) { tr.new td { animation: none; } }
 </style>
 </head>
 <body>
@@ -168,14 +160,9 @@
     </section>
 
     <section>
-      <h2>Bookings in the database</h2>
-      <p id="no-bookings">No bookings yet.</p>
-      <div class="scroll" id="book" hidden>
-        <table>
-          <thead><tr><th>No.</th><th>Name</th><th>What</th><th>Day</th><th>Time</th><th>Status</th></tr></thead>
-          <tbody id="bookings"></tbody>
-        </table>
-      </div>
+      <h2>Your bookings</h2>
+      <p id="no-bookings">What you book in this conversation shows up here.</p>
+      <ul id="bookings"></ul>
     </section>
 
     <section>
@@ -347,7 +334,10 @@ const handlers = {
     replyLine.textContent += msg.text;
     scrollToEnd();
   },
-  tool(msg) { addLine(describeTool(msg.text), "numbers"); },
+  tool(msg) {
+    addLine(describeTool(msg.text), "numbers");
+    if (msg.text.startsWith("result ")) noteBooking(JSON.parse(msg.text.slice(7)));
+  },
   empty(msg) {
     const reasons = {
       far: "Ignored a quiet voice in the background. If that was you, say it again, a bit louder.",
@@ -444,13 +434,6 @@ function niceDay(day) {
   const options = { weekday: "short", day: "numeric", month: "short" };
   if (date.getFullYear() !== new Date().getFullYear()) options.year = "numeric";
   return date.toLocaleDateString("en-GB", options);
-}
-
-// Such as "Table 2, 4 people" or "follow-up, Doctor Mehta".
-function describeBooking(row) {
-  const parts = business?.largest_party ? [row.unit] : [row.service, row.unit];
-  if (row.party) parts.push(row.party === 1 ? "1 person" : `${row.party} people`);
-  return parts.join(", ");
 }
 
 // Turns 'prepare_booking {"name": ...}' into a sentence. Unknown text is shown as it is.
@@ -632,9 +615,8 @@ async function loadBusiness() {
   $("service-choice").hidden = business.services.length < 2;
   $("party-choice").hidden = !business.largest_party;
   for (const id of ["day", "service", "party"]) $(id).addEventListener("change", showFreeTimes);
-  shownBookings = "";   // draw the bookings again, now that we know how to describe them
   showFreeTimes();
-  setInterval(showFreeTimes, 30_000);   // times that have passed drop out
+  setInterval(showFreeTimes, 10_000);   // other people book too
 }
 
 async function showFreeTimes() {
@@ -655,32 +637,29 @@ async function showFreeTimes() {
   } catch { /* the server is restarting, and the next try will show them */ }
 }
 
-// Shows what is really in the database, not what the agent claims.
-let shownBookings = "", seenIds = null;
-async function bookingsLoop() {
-  try {
-    const rows = await (await fetch("/bookings", { cache: "no-store" })).json();
-    if (JSON.stringify(rows) !== shownBookings) {
-      shownBookings = JSON.stringify(rows);
-      $("book").hidden = rows.length === 0;
-      $("no-bookings").hidden = rows.length > 0;
-      $("bookings").replaceChildren(...rows.map((row) => {
-        const tr = document.createElement("tr");
-        tr.className = row.status;
-        if (seenIds && !seenIds.has(row.id)) tr.classList.add("new");
-        const status = row.status[0].toUpperCase() + row.status.slice(1);
-        for (const value of [row.id, row.name, describeBooking(row), niceDay(row.day), row.time, status]) {
-          tr.insertCell().textContent = value;
-        }
-        return tr;
-      }));
-      seenIds = new Set(rows.map((row) => row.id));
-      showFreeTimes();   // a booking changes what is free
-    }
-  } catch { /* the server is restarting, so try again */ }
-  setTimeout(bookingsLoop, 1000);
+// Only what was booked in this tab. Everyone's bookings are on the owner page, behind a login.
+let booked = JSON.parse(sessionStorage.getItem("booked") ?? "[]");
+
+function noteBooking(result) {
+  if (!result.ok || !["saved", "cancelled"].includes(result.status)) return;
+  const old = booked.find((row) => row.id === result.booking_id);
+  if (result.status === "saved") {
+    if (old) old.details = result.details;
+    else booked.push({ id: result.booking_id, details: result.details });
+  } else if (old) {
+    old.cancelled = true;
+  }
+  sessionStorage.setItem("booked", JSON.stringify(booked));
+  showBooked();
+  showFreeTimes();   // a booking changes what is free
 }
-bookingsLoop();
+
+function showBooked() {
+  $("no-bookings").hidden = booked.length > 0;
+  $("bookings").replaceChildren(...booked.map((row) =>
+    make("li", row.cancelled ? "cancelled" : "", `No. ${row.id}: ${row.details}`)));
+}
+showBooked();
 loadBusiness();
 </script>
 </body>

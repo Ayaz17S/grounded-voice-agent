@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
-from app import bookings, db, llm, metrics, stt, tools, tts
+from app import bookings, db, llm, metrics, owner, stt, tools, tts
 from app.business import get_business
 from app.clauses import split_clauses
 from app.events import events
@@ -37,18 +37,20 @@ MAX_TOOL_ROUNDS = 4  # stops the LLM from calling tools forever
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    db.create_tables()
     log.info("Working for: %s", get_business().name)  # stops here if its settings are wrong
     await store.connect()
     events.start()
     log.info("Loading Whisper (the first run downloads the model)...")
     stt.load_model()
     llm.create_client()
-    db.create_tables()
     tts.open_connector()
     try:
         await tts.prepare_phrases()
     except Exception as exc:
         log.warning("Some fixed phrases are missing, the voice service failed: %s", exc)
+    if not owner.password():
+        log.warning("The owner page is off. %s", owner.SETUP_HELP)
     log.info("Ready: http://localhost:8000")
     yield
     await tts.close_connector()
@@ -58,6 +60,7 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
+app.include_router(owner.router)
 
 
 @app.get("/")
@@ -90,11 +93,6 @@ async def free_times(day: date, service: str, party: int | None = None) -> list[
         return await asyncio.to_thread(bookings.day_overview, wish)
     except bookings.NotPossible as exc:
         raise HTTPException(400, str(exc)) from exc
-
-
-@app.get("/bookings")
-async def saved_bookings() -> list[dict]:
-    return await asyncio.to_thread(db.list_bookings, get_business().key)
 
 
 @app.get("/metrics")

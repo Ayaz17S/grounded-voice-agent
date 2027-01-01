@@ -1,0 +1,549 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='15' fill='%23e39a00'/%3E%3Ccircle cx='16' cy='16' r='9' fill='white'/%3E%3C/svg%3E">
+<title>Owner page</title>
+<style>
+  @font-face {
+    font-family: Gabarito;
+    src: url("/static/fonts/gabarito.woff2") format("woff2");
+    font-weight: 400 900;
+    font-display: swap;
+  }
+  :root {
+    --cloth: #cfe0da; --porcelain: #ffffff; --ink: #17213f; --ink-soft: #4d5872;
+    --cobalt: #2c50c4; --yolk: #e39a00; --tomato: #b8321f; --line: #a9c2b9;
+    color-scheme: light;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--cloth); color: var(--ink); font: 400 1.0625rem/1.5 Gabarito, system-ui, sans-serif; }
+  h1, h2, h3, p, ul { margin: 0; padding: 0; }
+  ul { list-style: none; }
+  [hidden] { display: none !important; }
+  :focus-visible { outline: 3px solid var(--cobalt); outline-offset: 2px; }
+  h1 { font-size: clamp(1.7rem, 4vw, 2.5rem); font-weight: 700; line-height: 1.05; letter-spacing: -0.02em; text-wrap: balance; }
+  h2 { font-size: 1.35rem; font-weight: 700; line-height: 1.2; }
+  .soft { color: var(--ink-soft); }
+  .bad { color: var(--tomato); font-weight: 600; }
+
+  button { font: inherit; font-weight: 600; padding: 10px 20px; border: 0; border-radius: 999px; background: var(--cobalt); color: #fff; cursor: pointer; }
+  button:hover { background: #2340a3; }
+  button:disabled { background: #8b96ae; cursor: default; }
+  button.plain { padding: 8px 12px; background: none; color: var(--cobalt); }
+  button.plain:hover { background: #2c50c41a; }
+  button.danger { background: var(--tomato); }
+  button.danger:hover { background: #932717; }
+  input, select { font: inherit; color: var(--ink); background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; min-width: 0; }
+  input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--cobalt); }
+
+  #login { max-width: 400px; margin: 14vh auto 0; padding: 0 20px; }
+  #login form { display: grid; gap: 14px; margin-top: 20px; }
+  #login label { display: grid; gap: 6px; }
+
+  .page { max-width: 1160px; margin: 0 auto; padding: clamp(20px, 4vw, 48px) clamp(16px, 4vw, 40px); }
+  header { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 28px; }
+  .columns { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 36px clamp(28px, 4vw, 56px); align-items: start; }
+  .bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; }
+  .filters { display: flex; flex-wrap: wrap; gap: 10px 18px; margin: 14px 0 4px; align-items: center; }
+  .filters label { display: flex; align-items: center; gap: 8px; color: var(--ink-soft); }
+  #find { flex: 1 1 180px; }
+
+  .day { margin-top: 22px; }
+  .day h3 { font-size: 1.05rem; font-weight: 600; margin-bottom: 8px; }
+  .day h3 span { font-weight: 400; color: var(--ink-soft); margin-left: 8px; }
+  .day ul { background: var(--porcelain); border-radius: 16px; overflow: hidden; }
+  .booking { display: grid; grid-template-columns: 4.2rem minmax(0, 1fr) auto; gap: 2px 12px; align-items: center; padding: 10px 10px 10px 18px; }
+  .booking + .booking { border-top: 1px solid #dbe6e2; }
+  .booking time { font-size: 1.15rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .booking strong { font-weight: 600; overflow-wrap: anywhere; }
+  .booking p { font-size: 0.95rem; color: var(--ink-soft); }
+  .booking .warn { color: #7a5200; font-weight: 600; }
+  .booking.cancelled time, .booking.cancelled strong { color: var(--ink-soft); font-weight: 400; text-decoration: line-through; }
+  .actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
+
+  .hours { background: var(--porcelain); border-radius: 16px; padding: 6px 18px 18px; margin-top: 14px; }
+  .weekday { display: grid; grid-template-columns: 6.2rem minmax(0, 1fr); gap: 8px; padding: 12px 0; border-bottom: 1px solid #dbe6e2; }
+  .weekday > span { padding-top: 7px; font-weight: 600; }
+  .periods { display: grid; gap: 6px; justify-items: start; }
+  .period { display: flex; align-items: center; gap: 6px; }
+  .period input { width: 6.1rem; padding: 6px 8px; font-variant-numeric: tabular-nums; }
+  .period input::-webkit-calendar-picker-indicator { display: none; }
+  .small { padding: 6px 10px !important; font-size: 0.95rem; }
+  .off { padding: 14px 0; }
+  .off ul { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+  .off li { background: var(--cloth); border-radius: 10px; padding: 2px 4px 2px 12px; }
+  .adding { display: flex; gap: 8px; flex-wrap: wrap; }
+  #hours-said { margin-top: 10px; }
+
+  dialog { width: min(460px, calc(100vw - 32px)); border: 0; border-radius: 20px; padding: 24px; color: var(--ink); }
+  dialog::backdrop { background: #17213f80; }
+  dialog form { display: grid; gap: 14px; margin-top: 16px; }
+  dialog label { display: grid; gap: 4px; color: var(--ink-soft); }
+  .pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; }
+
+  @media (max-width: 860px) { .columns { grid-template-columns: minmax(0, 1fr); } }
+  @media (max-width: 520px) {
+    .weekday { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+    .booking { grid-template-columns: 3.8rem minmax(0, 1fr); padding-left: 14px; }
+    .actions { grid-column: 2; justify-content: flex-start; margin-left: -12px; }
+  }
+</style>
+</head>
+<body>
+<main id="login" hidden>
+  <h1 class="name"></h1>
+  <p class="soft" id="login-intro">Log in to see your bookings.</p>
+  <form id="login-form">
+    <label>Password <input id="password" type="password" autocomplete="current-password" required></label>
+    <button>Log in</button>
+    <p class="bad" id="login-said" role="alert"></p>
+  </form>
+</main>
+
+<main class="page" id="desk" hidden>
+  <header>
+    <h1 class="name"></h1>
+    <button class="plain" id="logout">Log out</button>
+  </header>
+  <div class="columns">
+    <section>
+      <div class="bar">
+        <h2>Bookings</h2>
+        <button id="add">Add a booking</button>
+      </div>
+      <div class="filters">
+        <input id="find" type="search" placeholder="Name or number" aria-label="Find by name or number">
+        <label>From <input id="from" type="date"></label>
+        <label><input id="show-cancelled" type="checkbox"> Show cancelled</label>
+      </div>
+      <p class="bad" id="list-said" role="alert"></p>
+      <div id="days"></div>
+      <p class="soft" id="none" hidden></p>
+    </section>
+
+    <section>
+      <h2>Opening hours</h2>
+      <div class="hours">
+        <div id="week"></div>
+        <div class="off">
+          <strong>Days off</strong>
+          <ul id="closed"></ul>
+          <div class="adding">
+            <input id="new-closed" type="date" aria-label="Day off">
+            <button type="button" class="plain" id="add-closed">Add day off</button>
+          </div>
+        </div>
+        <button id="save-hours" disabled>Save hours</button>
+        <p id="hours-said" role="status"></p>
+        <p class="soft" id="own-hours" hidden></p>
+      </div>
+    </section>
+  </div>
+</main>
+
+<dialog id="editor" aria-labelledby="editor-title">
+  <h2 id="editor-title"></h2>
+  <form id="booking-form">
+    <label>Name <input id="b-name" maxlength="80" required autocomplete="off"></label>
+    <div class="pair">
+      <label>Day <input id="b-day" type="date" required></label>
+      <label>Time <input id="b-time" type="time" required></label>
+    </div>
+    <div class="pair">
+      <label id="b-service-box">For <select id="b-service"></select></label>
+      <label id="b-party-box">People <input id="b-party" type="number" min="1"></label>
+      <label><span id="b-unit-word"></span> <select id="b-unit"></select></label>
+    </div>
+    <p class="bad" id="editor-said" role="alert"></p>
+    <div class="bar">
+      <button type="button" class="plain" id="close-editor">Close</button>
+      <button id="save-booking">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
+let settings = null;      // what the server says about the business
+let rows = [];            // the bookings it sent last
+let shown = "";           // the same as text, to notice changes
+let editing = null;       // the booking in the editor, or null for a new one
+let outsideHours = false; // has the owner seen the warning about the opening hours?
+let asking = null;        // number of the booking that shows "Yes, cancel it"
+let timer = null;
+const openedOn = new Date().toDateString();
+
+const capital = (text) => text[0].toUpperCase() + text.slice(1);
+
+function make(tag, className = "", text = "") {
+  const element = document.createElement(tag);
+  element.className = className;
+  element.textContent = text;
+  return element;
+}
+
+function button(text, className, onClick) {
+  const element = make("button", className, text);
+  element.type = "button";
+  element.addEventListener("click", onClick);
+  return element;
+}
+
+// Asks the server. Throws an Error with words for the owner if it says no.
+async function ask(method, path, body) {
+  let answer;
+  try {
+    answer = await fetch(`/owner${path}`, {
+      method, cache: "no-store",
+      headers: body ? { "Content-Type": "application/json" } : {},
+      body: body && JSON.stringify(body),
+    });
+  } catch {
+    throw new Error("The server does not answer. Is it running?");
+  }
+  const data = await answer.json().catch(() => ({}));
+  if (answer.ok) return data;
+  if (answer.status === 401 && path !== "/login") showLogin("You were logged out. Please log in again.");
+  const detail = data.detail;
+  const error = new Error(detail?.message ?? (typeof detail === "string" ? detail : "Something in the form is not right."));
+  error.outsideHours = Boolean(detail?.outside_hours);
+  throw error;
+}
+
+// ---------- logging in ----------
+
+function showLogin(message = "") {
+  clearTimeout(timer);
+  if ($("editor").open) $("editor").close();
+  $("desk").hidden = true;
+  $("login").hidden = false;
+  $("login-said").textContent = message;
+  // Leave no names behind on a shared computer.
+  rows = [];
+  shown = "";
+  $("days").replaceChildren();
+  $("password").focus();
+}
+
+async function start() {
+  let status;
+  try {
+    status = await ask("GET", "/status");
+  } catch {
+    setTimeout(start, 1000);   // the server is still starting
+    return;
+  }
+  document.title = `${status.name}: owner page`;
+  for (const element of document.querySelectorAll(".name")) element.textContent = status.name;
+  if (status.logged_in) return openDesk();
+  showLogin();
+  if (status.help) {
+    $("login-intro").textContent = `The owner page is not set up yet. ${status.help}`;
+    $("login-form").hidden = true;
+  }
+}
+
+$("login-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  try {
+    await ask("POST", "/login", { password: $("password").value });
+    $("password").value = "";
+    await openDesk();
+  } catch (error) {
+    $("login-said").textContent = error.message;
+  }
+});
+
+$("logout").addEventListener("click", async () => {
+  try {
+    await ask("POST", "/logout");
+    showLogin();
+  } catch (error) {
+    $("list-said").textContent = error.message;
+  }
+});
+
+async function openDesk() {
+  settings = await ask("GET", "/settings");
+  $("from").value = settings.today;
+  $("b-service").replaceChildren(...settings.services.map((name) => new Option(capital(name), name)));
+  $("b-service-box").hidden = settings.services.length < 2;
+  $("b-party-box").hidden = !settings.largest_party;
+  $("b-party").max = settings.largest_party;
+  $("b-party").required = settings.largest_party > 0;
+  $("b-unit-word").textContent = capital(settings.unit_word);
+  const own = settings.units.filter((unit) => unit.own_hours).map((unit) => unit.name);
+  $("own-hours").hidden = own.length === 0;
+  $("own-hours").textContent = `${own.join(" and ")} also has shorter hours, set in the settings file.`;
+  showHours();
+  $("login").hidden = true;
+  $("desk").hidden = false;
+  await loop();
+}
+
+// ---------- the list ----------
+
+async function loop() {
+  clearTimeout(timer);
+  // Left open overnight, "Today" would be wrong.
+  if (new Date().toDateString() !== openedOn && !$("editor").open) return location.reload();
+  await load();
+  if (!$("desk").hidden) timer = setTimeout(loop, 5000);   // the agent may have made a booking
+}
+
+async function load() {
+  try {
+    const from = $("from").value || settings.today;
+    rows = await ask("GET", `/bookings?start=${from}`);
+    $("list-said").textContent = "";
+  } catch (error) {
+    $("list-said").textContent = error.message;
+    return;
+  }
+  if (JSON.stringify(rows) === shown) return;
+  shown = JSON.stringify(rows);
+  draw();
+}
+
+function niceDay(day) {
+  const date = new Date(day + "T00:00");
+  const text = date.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" });
+  const daysAway = Math.round((date - new Date(settings.today + "T00:00")) / 86_400_000);
+  return { 0: `Today, ${text}`, 1: `Tomorrow, ${text}` }[daysAway] ?? text;
+}
+
+function describe(row) {
+  const parts = settings.services.length > 1 ? [capital(row.service), row.unit] : [row.unit];
+  if (row.party) parts.push(row.party === 1 ? "1 person" : `${row.party} people`);
+  return [...parts, `${row.minutes} min`, `No. ${row.id}`].join(", ");
+}
+
+function draw() {
+  const wanted = $("find").value.trim().toLowerCase();
+  const visible = rows.filter((row) =>
+    ($("show-cancelled").checked || row.status === "confirmed")
+    && (!wanted || row.name.toLowerCase().includes(wanted) || String(row.id) === wanted));
+  const days = Map.groupBy ? Map.groupBy(visible, (row) => row.day) : groupByDay(visible);
+  $("days").replaceChildren(...[...days].map(([day, bookings]) => {
+    const box = make("div", "day");
+    const title = make("h3", "", niceDay(day));
+    const count = bookings.filter((row) => row.status === "confirmed").length;
+    title.append(make("span", "", count === 1 ? "1 booking" : `${count} bookings`));
+    const list = make("ul");
+    list.append(...bookings.map(drawBooking));
+    box.append(title, list);
+    return box;
+  }));
+  $("none").hidden = visible.length > 0;
+  $("none").textContent = wanted ? "No booking matches that." : "No bookings from this day on.";
+}
+
+function groupByDay(list) {
+  const days = new Map();
+  for (const row of list) days.set(row.day, [...(days.get(row.day) ?? []), row]);
+  return days;
+}
+
+function drawBooking(row) {
+  const li = make("li", `booking ${row.status}`);
+  const what = make("div");
+  what.append(make("strong", "", row.name), make("p", "", describe(row)));
+  const active = row.status === "confirmed";
+  if (active && row.outside_hours) what.append(make("p", "warn", "Outside your opening hours"));
+  const actions = make("div", "actions");
+  if (!active) {
+    actions.append(make("span", "soft", "Cancelled"));
+  } else if (asking === row.id) {
+    actions.append(
+      button("Yes, cancel it", "danger small", () => cancel(row)),
+      button("Keep it", "plain small", () => { asking = null; draw(); }),
+    );
+  } else {
+    actions.append(
+      button("Change", "plain small", () => openEditor(row)),
+      button("Cancel", "plain small", () => { asking = row.id; draw(); }),
+    );
+  }
+  li.append(make("time", "", row.time), what, actions);
+  return li;
+}
+
+async function cancel(row) {
+  asking = null;
+  try {
+    await ask("DELETE", `/bookings/${row.id}`);
+    await load();
+  } catch (error) {
+    await load();
+    $("list-said").textContent = error.message;
+  }
+  draw();
+}
+
+$("find").addEventListener("input", draw);
+$("show-cancelled").addEventListener("change", draw);
+$("from").addEventListener("change", load);
+
+// ---------- adding and changing a booking ----------
+
+function openEditor(row) {
+  editing = row;
+  $("editor-title").textContent = row ? `Change booking ${row.id}` : "Add a booking";
+  $("b-name").value = row?.name ?? "";
+  $("b-day").value = row?.day ?? settings.today;
+  $("b-time").value = row?.time ?? "";
+  $("b-service").value = row?.service ?? settings.services[0];
+  $("b-party").value = row ? row.party ?? "" : 2;
+  fillUnits(row?.unit);
+  forgetWarning();
+  $("editor").showModal();
+}
+
+// Only the tables that are big enough, or the doctors who do this kind of visit.
+function fillUnits(chosen) {
+  const party = settings.largest_party ? Number($("b-party").value) || 1 : 0;
+  const names = settings.units
+    .filter((unit) => unit.services.includes($("b-service").value) && (!unit.seats || unit.seats >= party))
+    .map((unit) => unit.name);
+  $("b-unit").replaceChildren(new Option("Any that is free", ""), ...names.map((name) => new Option(name)));
+  $("b-unit").value = names.includes(chosen) ? chosen : "";
+}
+
+function forgetWarning() {
+  outsideHours = false;
+  $("editor-said").textContent = "";
+  $("save-booking").textContent = "Save";
+}
+
+$("add").addEventListener("click", () => openEditor(null));
+$("close-editor").addEventListener("click", () => $("editor").close());
+$("booking-form").addEventListener("input", (event) => {
+  if (event.target === $("b-party") || event.target === $("b-service")) fillUnits($("b-unit").value);
+  forgetWarning();
+});
+
+$("booking-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  $("save-booking").disabled = true;
+  try {
+    await ask(editing ? "PUT" : "POST", editing ? `/bookings/${editing.id}` : "/bookings", {
+      name: $("b-name").value,
+      day: $("b-day").value,
+      time: $("b-time").value,
+      service: $("b-service").value,
+      party: settings.largest_party ? Number($("b-party").value) : null,
+      unit: $("b-unit").value || null,
+      outside_hours: outsideHours,
+    });
+    $("editor").close();
+    await load();
+  } catch (error) {
+    $("editor-said").textContent = error.message;
+    if (error.outsideHours) {
+      outsideHours = true;
+      $("save-booking").textContent = "Save anyway";
+    }
+  }
+  $("save-booking").disabled = false;
+});
+
+// ---------- opening hours ----------
+
+function showHours() {
+  $("week").replaceChildren(...WEEKDAYS.map((weekday) => {
+    const line = make("div", "weekday");
+    const periods = make("div", "periods");
+    periods.dataset.weekday = weekday;
+    const add = button("", "plain small", () => {
+      add.before(period("", "", changed));
+      changed();
+      add.previousElementSibling.querySelector("input").focus();
+    });
+    const changed = () => {
+      const open = periods.querySelector(".period");
+      add.textContent = open ? "Add more hours" : "Closed. Add hours";
+      hoursChanged();
+    };
+    for (const text of settings.hours[weekday]) periods.append(period(...text.split("-"), changed));
+    periods.append(add);
+    changed();
+    line.append(make("span", "", capital(weekday)), periods);
+    return line;
+  }));
+  $("closed").replaceChildren(...settings.closed.map(dayOff));
+  $("save-hours").disabled = true;
+}
+
+function period(opens, closes, changed) {
+  const box = make("div", "period");
+  const input = (value, label) => {
+    const element = make("input");
+    element.type = "time";
+    element.value = value;
+    element.setAttribute("aria-label", label);
+    element.addEventListener("input", hoursChanged);
+    return element;
+  };
+  const remove = button("×", "plain small", () => { box.remove(); changed(); });
+  remove.setAttribute("aria-label", "Remove these hours");
+  box.append(input(opens, "Opens"), "to", input(closes, "Closes"), remove);
+  return box;
+}
+
+function dayOff(day) {
+  const li = make("li", "", niceDay(day));
+  li.dataset.day = day;
+  li.append(button("Remove", "plain small", () => { li.remove(); hoursChanged(); }));
+  return li;
+}
+
+function hoursChanged() {
+  $("save-hours").disabled = false;
+  $("hours-said").textContent = "";
+}
+
+$("add-closed").addEventListener("click", () => {
+  const day = $("new-closed").value;
+  if (!day || $("closed").querySelector(`[data-day="${day}"]`)) return;
+  $("closed").append(dayOff(day));
+  $("new-closed").value = "";
+  hoursChanged();
+});
+
+$("save-hours").addEventListener("click", async () => {
+  const hours = {};
+  for (const box of document.querySelectorAll(".periods")) {
+    hours[box.dataset.weekday] = [...box.querySelectorAll(".period")].map((line) =>
+      [...line.querySelectorAll("input")].map((input) => input.value).join("-"));
+  }
+  const said = $("hours-said");
+  if (Object.values(hours).flat().some((text) => text.length < 11)) {
+    said.className = "bad";
+    said.textContent = "Fill in every opening and closing time, or remove the line.";
+    return;
+  }
+  $("save-hours").disabled = true;
+  try {
+    const closed = [...$("closed").children].map((li) => li.dataset.day);
+    settings = await ask("PUT", "/hours", { hours, closed });
+    showHours();
+    await load();
+    const outside = rows.filter((row) => row.status === "confirmed" && row.outside_hours).length;
+    said.className = "";
+    said.textContent = "Saved. The agent uses these hours from now on."
+      + (outside ? ` Bookings outside them: ${outside}. They are kept, and marked in the list.` : "");
+  } catch (error) {
+    said.className = "bad";
+    said.textContent = error.message;
+    $("save-hours").disabled = false;
+  }
+});
+
+start();
+</script>
+</body>
+</html>

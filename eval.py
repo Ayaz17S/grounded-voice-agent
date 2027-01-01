@@ -34,6 +34,7 @@ FRAME_SAMPLES = 512
 FRAME_S = FRAME_SAMPLES / SAMPLE_RATE  # 0.032 seconds
 SILENCE = bytes(FRAME_SAMPLES * 2)
 TIMEOUT_S = 60
+db.create_tables()  # the business reads its opening hours from there
 TOMORROW = (get_business().now().date() + timedelta(days=1)).isoformat()
 BOOK = "Book a table for two for John tomorrow at 7 pm."
 

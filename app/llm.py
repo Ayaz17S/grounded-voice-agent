@@ -79,8 +79,15 @@ def opening_hours() -> str:
     days = []
     for weekday, periods in get_business().hours.items():
         times = " and ".join(f"{to_time(opens)}-{to_time(closes)}" for opens, closes in periods)
-        days.append(f"{weekday} {times}")
+        days.append(f"{weekday} {times or 'closed'}")
     return ", ".join(days)
+
+
+def days_off() -> str:
+    """The coming days off, or "" if there are none."""
+    business = get_business()
+    days = [f"{day:%A %Y-%m-%d}" for day in business.closed if day >= business.now().date()]
+    return f"Closed all day on: {', '.join(days)}. " if days else ""
 
 
 def system_prompt() -> str:
@@ -91,7 +98,7 @@ def system_prompt() -> str:
     return (
         f"You are the friendly voice receptionist of {business.name}, {business.about}. "
         f"{RULES} {business.notes} "
-        f"Opening hours: {opening_hours()}. If a customer says a time without am or pm, "
+        f"Opening hours: {opening_hours()}. {days_off()}If a customer says a time without am or pm, "
         "take the one that is inside the opening hours. "
         f"Today is {now:%A %Y-%m-%d} and the time is {now:%H:%M}. The next days are {days}."
     )

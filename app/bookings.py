@@ -67,8 +67,18 @@ def describe(draft: Draft) -> str:
 
 def check(wish: Wish) -> None:
     """Refuse wishes that no time could satisfy."""
+    check_details(wish)
     business = get_business()
     today = business.now().date()
+    if wish.day < today:
+        raise NotPossible("That day is in the past.")
+    if wish.day > today + timedelta(days=business.days_ahead):
+        raise NotPossible(f"Bookings open {business.days_ahead} days ahead.")
+
+
+def check_details(wish: Wish) -> None:
+    """Refuse a service, a unit or a number of people that this business can't take."""
+    business = get_business()
     if wish.service not in business.services:
         raise NotPossible(f"Ask what they want to book: {', '.join(business.services)}.")
     if wish.unit and wish.unit not in business.units:
@@ -80,10 +90,6 @@ def check(wish: Wish) -> None:
             raise NotPossible("Ask how many people are coming.")
         if wish.party > business.largest_party:
             raise NotPossible(f"The largest {business.unit_word} is for {business.largest_party} people.")
-    if wish.day < today:
-        raise NotPossible("That day is in the past.")
-    if wish.day > today + timedelta(days=business.days_ahead):
-        raise NotPossible(f"Bookings open {business.days_ahead} days ahead.")
 
 
 def suitable_units(wish: Wish) -> list[Unit]:
@@ -98,13 +104,32 @@ def suitable_units(wish: Wish) -> list[Unit]:
     return sorted(units, key=lambda unit: unit.seats or 0)
 
 
+def open_periods(unit: Unit | None, day: date) -> list[tuple[int, int]]:
+    """When this unit takes bookings that day. Never outside the hours of the business."""
+    business, weekday = get_business(), WEEKDAYS[day.weekday()]
+    if day in business.closed:
+        return []
+    periods = business.hours.get(weekday, [])
+    if not unit or unit.hours is None:
+        return periods
+    both = [
+        (max(opens, own_opens), min(closes, own_closes))
+        for opens, closes in periods
+        for own_opens, own_closes in unit.hours.get(weekday, [])
+    ]
+    return [(opens, closes) for opens, closes in both if opens < closes]
+
+
+def is_open(unit: Unit | None, day: date, start: int, minutes: int) -> bool:
+    """Does a booking at this time fit in the opening hours?"""
+    return any(opens <= start and start + minutes <= closes for opens, closes in open_periods(unit, day))
+
+
 def possible_starts(unit: Unit, day: date, minutes: int) -> list[int]:
     """Every start time that fits in the opening hours, whether it is taken or not."""
     business = get_business()
-    if day in business.closed:
-        return []
     starts = []
-    for opens, closes in unit.hours.get(WEEKDAYS[day.weekday()], []):
+    for opens, closes in open_periods(unit, day):
         starts.extend(range(opens, closes - minutes + 1, business.step_minutes))
     now = business.now()
     if day == now.date():
@@ -234,23 +259,64 @@ def save(draft: Draft) -> int:
         if draft.changes and not db.get_booking(conn, business.key, draft.changes):
             raise NotPossible("That booking no longer exists.")
         unit = pick_unit(conn, draft)
-        values = {
-            "business": business.key,
-            "name": draft.name,
-            "day": wish.day.isoformat(),
-            "time": to_time(draft.start),
-            "service": wish.service,
-            "unit": unit.name,
-            "party": wish.party,
-            "minutes": business.services[wish.service].minutes,
-        }
-        if draft.changes:
-            db.update_booking(conn, draft.changes, values)
-            booking_id = draft.changes
-        else:
-            booking_id = db.insert_booking(conn, values)
-        conn.commit()
-        return booking_id
+        return write(conn, draft, unit.name, business.services[wish.service].minutes)
+
+
+def write(conn: sqlite3.Connection, draft: Draft, unit: str, minutes: int) -> int:
+    """Put the booking in the database, without any checks. Returns its number."""
+    values = {
+        "business": get_business().key,
+        "name": draft.name,
+        "day": draft.wish.day.isoformat(),
+        "time": to_time(draft.start),
+        "service": draft.wish.service,
+        "unit": unit,
+        "party": draft.wish.party,
+        "minutes": minutes,
+    }
+    if draft.changes:
+        db.update_booking(conn, draft.changes, values)
+        booking_id = draft.changes
+    else:
+        booking_id = db.insert_booking(conn, values)
+    conn.commit()
+    return booking_id
+
+
+def save_for_owner(draft: Draft, outside_hours: bool = False) -> int:
+    """Save a booking that the owner typed in, and return its number.
+
+    The owner may book at any minute, at short notice, and outside the opening hours if
+    they say so. Two bookings at the same table are still not possible.
+    """
+    business, wish = get_business(), draft.wish
+    with db.connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        old = db.get_booking(conn, business.key, draft.changes) if draft.changes else None
+        if draft.changes and not old:
+            raise NotPossible("That booking no longer exists.")
+        new = (wish.day.isoformat(), to_time(draft.start), wish.service, wish.party, wish.unit)
+        if old and new == tuple(old[key] for key in ("day", "time", "service", "party", "unit")):
+            return write(conn, draft, old["unit"], old["minutes"])  # only the name is different
+
+        check_details(wish)
+        if wish.day < business.now().date():
+            raise NotPossible("That day is in the past.")
+        minutes = business.services[wish.service].minutes
+        taken = [row for row in db.bookings_on(conn, business.key, wish.day.isoformat()) if row["id"] != draft.changes]
+        free = [
+            unit for unit in suitable_units(wish)
+            if not any(row["unit"] == unit.name and overlaps(draft.start, minutes, row) for row in taken)
+        ]
+        if not free:
+            what = wish.unit or f"Every {business.unit_word} that fits"
+            raise NotPossible(f"{what} is taken at that time, or too small.")
+        in_hours = [unit for unit in free if is_open(unit, wish.day, draft.start, minutes)]
+        if not in_hours and not outside_hours:
+            raise NotPossible("That is outside the opening hours.", outside_hours=True)
+        choices = [unit.name for unit in in_hours or free]
+        keep = old and old["unit"] in choices  # don't move people to another table for no reason
+        return write(conn, draft, old["unit"] if keep else choices[0], minutes)
 
 
 def saved_draft(booking_id: int) -> Draft | None:

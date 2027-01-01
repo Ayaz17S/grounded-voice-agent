@@ -1,6 +1,8 @@
 """The booking book. This is the truth, whatever the agent says."""
+import json
 import os
 import sqlite3
+import time
 from contextlib import closing
 from pathlib import Path
 
@@ -17,6 +19,20 @@ CREATE TABLE IF NOT EXISTS bookings (
 );
 -- From when there was one table. Now several people can book the same time.
 DROP INDEX IF EXISTS one_booking_per_slot;
+
+-- What the owner changed on the owner page. It wins over the file in businesses/.
+CREATE TABLE IF NOT EXISTS settings (
+    business TEXT NOT NULL,
+    key      TEXT NOT NULL,
+    value    TEXT NOT NULL,
+    PRIMARY KEY (business, key)
+);
+
+-- Who is logged in to the owner page.
+CREATE TABLE IF NOT EXISTS logins (
+    token_hash TEXT PRIMARY KEY,
+    expires_at REAL NOT NULL
+);
 """
 
 # Columns added later. Bookings made before then get the default value.
@@ -91,3 +107,52 @@ def list_bookings(business: str) -> list[dict]:
             (business,),
         )
         return [dict(row) for row in rows]
+
+
+def bookings_from(business: str, day: str) -> list[dict]:
+    """Every booking on this day or later, cancelled ones too. For the owner page."""
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT id, name, day, time, service, unit, party, minutes, status FROM bookings "
+            "WHERE business = ? AND day >= ? ORDER BY day, time, id",
+            (business, day),
+        )
+        return [dict(row) for row in rows]
+
+
+# ---------- the owner's settings ----------
+
+def load_setting(business: str, key: str) -> dict | None:
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT value FROM settings WHERE business = ? AND key = ?", (business, key)
+        ).fetchone()
+    return json.loads(row["value"]) if row else None
+
+
+def save_setting(business: str, key: str, value: dict) -> None:
+    with connect() as conn:
+        conn.execute("INSERT OR REPLACE INTO settings VALUES (?, ?, ?)", (business, key, json.dumps(value)))
+        conn.commit()
+
+
+# ---------- who is logged in ----------
+
+def add_login(token_hash: str, expires_at: float) -> None:
+    with connect() as conn:
+        conn.execute("DELETE FROM logins WHERE expires_at < ?", (time.time(),))
+        conn.execute("INSERT INTO logins VALUES (?, ?)", (token_hash, expires_at))
+        conn.commit()
+
+
+def is_logged_in(token_hash: str) -> bool:
+    with connect() as conn:
+        return conn.execute(
+            "SELECT 1 FROM logins WHERE token_hash = ? AND expires_at > ?", (token_hash, time.time())
+        ).fetchone() is not None
+
+
+def remove_login(token_hash: str) -> None:
+    with connect() as conn:
+        conn.execute("DELETE FROM logins WHERE token_hash = ?", (token_hash,))
+        conn.commit()

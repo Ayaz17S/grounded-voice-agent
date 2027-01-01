@@ -108,3 +108,15 @@
 - **How the tests were tested:** the app was broken on purpose in 8 ways, and each time at least one test failed.
 - **Takeaway:** a test that has never failed proves little. An `async` test inside a plain `TestCase` never runs, but still counts as passed. It needs `IsolatedAsyncioTestCase`.
 - **Still open:** the real Whisper, language model and voice are only checked by `eval.py`, which GitHub doesn't run.
+
+## Owner page with a login
+
+- **Metric:** 58 tests pass, up from 37. The page was also clicked through in Chrome, on a computer and at phone size.
+- **What changed:**
+  - The owner logs in at `/owner` and can see, add, change and cancel bookings.
+  - The owner sets opening hours and days off. They are kept in the database, and the agent uses them from the next question on.
+  - Bookings that no longer fit new hours are kept and marked, so the owner can call those people.
+  - The customer page used to list everyone's bookings by name. Now it shows only what was booked in that tab.
+- **How the login works:** the password is in `.env`. After a login the browser gets a random token in a cookie that scripts can't read. The database only has a hash of it, mixed with the password, so a new password logs everyone out. After 5 wrong tries, that address has to wait 15 minutes.
+- **Takeaway:** hiding names on the page is not enough. The address that sent them to the page had to go too.
+- **Still open:** by voice, anyone who knows a booking number can still hear, move or cancel that booking.
